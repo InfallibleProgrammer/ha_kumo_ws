@@ -151,6 +151,25 @@ def test_decode_event_routing() -> None:
         {"connected": False},
     )
     assert CODEC.decode_event("device_status_v2", {"deviceSerial": "S1"}) == ("S1", {})
+
+
+def test_decode_device_status_v2_fault_flag() -> None:
+    payload = {
+        "deviceSerial": "S1",
+        "status": "connected",
+        "hasIduCommunicationError": "true",
+        "lastIduCommunicationError": "2026-10-11T23:46:17.577Z",
+        "lastDisconnectedReason": "WEBSOCKET_CLOSED",
+    }
+    assert CODEC.decode_event("device_status_v2", payload) == (
+        "S1",
+        {"connected": True, "idu_comm_error": True},
+    )
+    for cleared in ("false", False, 0):
+        event = {"deviceSerial": "S1", "hasIduCommunicationError": cleared}
+        assert CODEC.decode_event("device_status_v2", event) == ("S1", {"idu_comm_error": False})
+    odd = {"deviceSerial": "S1", "hasIduCommunicationError": "maybe"}
+    assert CODEC.decode_event("device_status_v2", odd) == ("S1", {})
     assert CODEC.decode_event("device_update", {"deviceSerial": "S1", "spCool": 23}) == (
         "S1",
         {"sp_cool": 23.0},
