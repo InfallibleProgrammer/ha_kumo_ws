@@ -43,6 +43,7 @@ _STRS = {
     "firmwareVersion": "firmware_version",
 }
 # Indoor-unit fault flag from device_status_v2 (and any payload that carries it).
+# The cloud sends it as the string "true"/"false".
 _BOOLS = {"hasIduCommunicationError": "idu_comm_error"}
 _DISPLAY = {
     "filter": "filter_dirty",
@@ -211,6 +212,13 @@ def _send_commands(cmd: Command, state: DeviceState) -> dict[str, Any]:
     raise CommandNotSupportedError(f"{type(cmd).__name__} is local only")
 
 
+def _text_bool(value: object) -> bool | None:
+    """as_bool, plus the strings "true" and "false"."""
+    if isinstance(value, str):
+        return {"true": True, "false": False}.get(value.strip().lower())
+    return as_bool(value)
+
+
 def _scalars(payload: Mapping[str, Any]) -> dict[str, Any]:
     values: dict[str, Any] = {}
     for key, field in _FLOATS.items():
@@ -226,7 +234,7 @@ def _scalars(payload: Mapping[str, Any]) -> dict[str, Any]:
         if text is not None:
             values[field] = text
     for key, field in _BOOLS.items():
-        flag = as_bool(payload.get(key))
+        flag = _text_bool(payload.get(key))
         if flag is not None:
             values[field] = flag
     return values
