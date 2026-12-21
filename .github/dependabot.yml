@@ -5,8 +5,15 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # PR titles and commits: "ci(deps): bump ..."
+    commit-message:
+      prefix: ci
+      include: scope
     groups:
       actions:
+        patterns: ["*"]
+      actions-security:
+        applies-to: security-updates
         patterns: ["*"]
 
   # Python dependencies from pyproject.toml / uv.lock.
@@ -15,6 +22,16 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    # Runtime dependencies: "fix(deps): bump ...";
+    # dev-only dependencies: "chore(deps-dev): bump ...".
+    commit-message:
+      prefix: fix
+      prefix-development: chore
+      include: scope
     groups:
       dev-dependencies:
         dependency-type: development
+      # Security updates arrive as one PR instead of one per package.
+      security:
+        applies-to: security-updates
+        patterns: ["*"]
