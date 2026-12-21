@@ -64,7 +64,7 @@ Go to **Settings → Devices & services → Add integration** and pick **Mitsubi
 
 During setup you can also map a Home Assistant temperature sensor to each unit (see [Remote temperature sensor](#remote-temperature-sensor)) and turn on [Smart control](#smart-control). Both can be changed later under **Configure**.
 
-Your password is stored the way Home Assistant stores every integration's credentials: in its configuration storage, which is included in (encrypted) backups. If Mitsubishi rejects the login later, Home Assistant shows a repair notice and asks you to sign in again.
+Your password is used once, to sign in, and isn't stored. Home Assistant keeps only Kumo's refresh token, which renews itself every time the integration talks to the cloud and stays valid for a year after the last renewal. It's redacted from diagnostics. Existing setups switch over by themselves on their first sign-in after updating. If the token is ever rejected (for example after you change your Mitsubishi password, or if Home Assistant was off for more than a year), Home Assistant shows a repair notice and asks you to sign in again.
 
 ## Supported devices
 
@@ -216,6 +216,7 @@ Nothing is changed in your Mitsubishi Comfort account or on the units.
 - **Requires Home Assistant 2026.11 or later.** Climate entities use the native temperature properties ahead of their removal in 2027.11 ([EnumC/ha_kumo_ws#14](https://github.com/EnumC/ha_kumo_ws/pull/14)).
 - Fahrenheit setpoints match the Mitsubishi Comfort app ([EnumC/ha_kumo_ws#16](https://github.com/EnumC/ha_kumo_ws/pull/16), fixes [#8](https://github.com/EnumC/ha_kumo_ws/issues/8)).
 - Device registry lookups are scoped to the config entry ([EnumC/ha_kumo_ws#15](https://github.com/EnumC/ha_kumo_ws/pull/15)).
+- **Your password isn't stored.** Only Kumo's self-renewing refresh token is kept; existing setups switch over automatically.
 - New **Indoor unit communication** problem sensor (cloud setups). The "Error code" sensor is renamed **Two-figure code**; its entity ID is unchanged.
 - Config and options flows are built with probatio, and the integration is typed for Home Assistant's `httpx2` client.
 - `python-socketio` 5.16.2 or later, which avoids known denial-of-service advisories in older socketio and engineio releases.
