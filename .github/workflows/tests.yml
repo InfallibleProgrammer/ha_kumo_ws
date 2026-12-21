@@ -38,9 +38,8 @@ jobs:
         with:
           python-version: "3.14"
       - run: uv sync --locked
-      # The library is fully typed. The Home Assistant layer still uses voluptuous
-      # schemas where newer cores expect probatio; widen this once that is migrated.
-      - run: uv run mypy custom_components/ha_kumo_ws/pykumo2
+      # Checks the integration against the Home Assistant release pinned in the dev group.
+      - run: uv run mypy custom_components/ha_kumo_ws
 
   test:
     name: Tests (pytest)

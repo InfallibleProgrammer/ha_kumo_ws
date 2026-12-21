@@ -16,7 +16,7 @@ Fixes #
 ## How was it tested?
 
 - [ ] `uv run ruff check .` and `uv run ruff format --check .`
-- [ ] `uv run mypy custom_components/ha_kumo_ws/pykumo2`
+- [ ] `uv run mypy custom_components/ha_kumo_ws`
 - [ ] `uv run pytest`
 - [ ] Added or updated tests for this change
 - [ ] Tested in Home Assistant with real equipment
