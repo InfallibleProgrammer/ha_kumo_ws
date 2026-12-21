@@ -27,7 +27,8 @@ testpaths = ["tests"]
 pythonpath = ["."]
 
 [tool.coverage.run]
-source = ["custom_components/ha_kumo_ws/pykumo2"]
+# The whole integration, so untested Home Assistant code shows up too.
+source = ["custom_components/ha_kumo_ws"]
 branch = true
 
 [tool.coverage.report]
