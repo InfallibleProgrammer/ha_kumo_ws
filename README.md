@@ -1,5 +1,20 @@
 # Mitsubishi Comfort Home Assistant WebSocket Integration (Custom Component)
 
+> **This is a fork of [EnumC/ha_kumo_ws](https://github.com/EnumC/ha_kumo_ws).**
+> Thank you to [EnumC](https://github.com/EnumC) for building this integration. Everything here starts from that work. This fork exists so the fixes below can ship while they wait for review upstream.
+>
+> Changes in this fork:
+>
+> - **Home Assistant 2026.11 or later is required.** Climate entities use the native temperature properties ahead of their removal in 2027.11 ([EnumC/ha_kumo_ws#14](https://github.com/EnumC/ha_kumo_ws/pull/14)).
+> - Fahrenheit setpoints match the Mitsubishi Comfort app ([EnumC/ha_kumo_ws#16](https://github.com/EnumC/ha_kumo_ws/pull/16), fixes [#8](https://github.com/EnumC/ha_kumo_ws/issues/8)).
+> - Device registry lookups are scoped to the config entry ([EnumC/ha_kumo_ws#15](https://github.com/EnumC/ha_kumo_ws/pull/15)).
+> - New **Indoor unit communication** problem sensor (cloud setups). The "Error code" sensor is renamed **Two-figure code**, Kumo's name for it; its entity ID is unchanged.
+> - Config and options flows are built with probatio, and the integration is typed for Home Assistant's `httpx2` client.
+> - `python-socketio` 5.16.2 or later, which avoids known denial-of-service advisories in older socketio and engineio releases.
+> - CI runs ruff, mypy on the whole integration (against Home Assistant 2026.12.3) and pytest with coverage. Dependabot, CodeQL and OpenSSF Scorecard run with pinned actions ([EnumC/ha_kumo_ws#11](https://github.com/EnumC/ha_kumo_ws/pull/11), [#12](https://github.com/EnumC/ha_kumo_ws/pull/12)).
+> - A [security policy](SECURITY.md) with private vulnerability reporting.
+>
+> **Install:** in HACS, add `https://github.com/InfallibleProgrammer/ha_kumo_ws` as a custom repository (type Integration) in place of the upstream entry. Both use the `ha_kumo_ws` domain, so existing setups carry over. Report problems with these changes here, and everything else upstream.
 
 The most comprehensive Comfort integration for HACS yet. This repo is based off the amazing work of [dlarrick/hass-kumo](https://github.com/dlarrick/hass-kumo), [jjustinwilson/comfort_HA](https://github.com/jjustinwilson/comfort_HA), and [ventz/kumo-cloud-v3-api-comfort-client](https://github.com/ventz/kumo-cloud-v3-api-comfort-client).
 
