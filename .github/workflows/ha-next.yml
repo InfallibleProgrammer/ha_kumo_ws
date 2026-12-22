@@ -17,6 +17,7 @@ jobs:
   check:
     name: Home Assistant ${{ matrix.channel }}
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     strategy:
       fail-fast: false
       matrix:
@@ -59,6 +60,7 @@ jobs:
     needs: check
     if: failure() && github.event_name == 'schedule'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       issues: write
     steps:
