@@ -43,6 +43,7 @@ class FakeKumo:
         self.issued: list[str] = []  # refresh tokens, oldest first
         self.commands: list[dict[str, Any]] = []
         self.models: dict[str, str] = {}
+        self.crypto: dict[str, str] = {}  # crypto serials, part of the local credentials
         self.down = False
         self.command_status = 200
 
@@ -67,6 +68,10 @@ class FakeKumo:
         if path == "/v3/devices/send-command":
             self.commands.append(json.loads(request.content))
             return httpx.Response(self.command_status, json={})
+        if path.endswith("/status"):
+            serial = path.split("/")[-2]
+            crypto = self.crypto.get(serial)
+            return httpx.Response(200, json={"cryptoSerial": crypto} if crypto else {})
         model = self.models.get(path.removeprefix("/v3/devices/"))
         return httpx.Response(200, json={"modelNumber": model} if model else {})
 
@@ -94,6 +99,7 @@ class FakeAdapter:
     def __init__(self, address: str, creds: UnitCredentials) -> None:
         self.address = address
         self.sent: list[dict[str, Any]] = []
+        self.requests: list[str] = []
         self.status = dict(self.DEFAULTS)
 
     def set_address(self, address: str) -> None:
@@ -107,6 +113,7 @@ class FakeAdapter:
         yield
 
     async def request(self, body: bytes) -> dict[str, Any]:
+        self.requests.append(body.decode())
         return {"r": {"indoorUnit": {"status": dict(self.status)}}}
 
     async def send(self, body: bytes) -> dict[str, Any]:
@@ -116,7 +123,8 @@ class FakeAdapter:
         return {"r": {}}
 
     async def retrieve(self, path: Sequence[str], *_args: Any, **_kwargs: Any) -> dict[str, Any]:
-        node: Any = dict(self.status) if tuple(path) == ("indoorUnit", "status") else {}
+        nodes = {"status": self.status, "profile": {"hasModeHeat": True, "numberOfFanSpeeds": 5}}
+        node: Any = dict(nodes.get(path[-1], {})) if path[0] == "indoorUnit" else {}
         for key in reversed(path):
             node = {key: node}
         return {"r": node}

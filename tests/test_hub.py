@@ -1,15 +1,17 @@
 """The hub: which units it finds, and which background services it runs for them."""
 
 from collections.abc import Awaitable, Callable, Iterator
+from datetime import timedelta
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from freezegun.api import FrozenDateTimeFactory
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import issue_registry as ir
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from custom_components.ha_kumo_ws.cn105_task import Cn105Poller
 from custom_components.ha_kumo_ws.const import DOMAIN
@@ -23,13 +25,31 @@ from custom_components.ha_kumo_ws.smart_control import ParkRecords, SmartControl
 from custom_components.ha_kumo_ws.storage import async_save_units
 
 from .conftest import PACKAGE
-from .kumo import BEDROOM, OFFICE, PASSWORD, SITE, USER, FakeAdapter, FakeKumo, credentials
+from .kumo import (
+    BEDROOM,
+    CRYPTO,
+    LOCAL_PASSWORD,
+    OFFICE,
+    PASSWORD,
+    SITE,
+    USER,
+    FakeAdapter,
+    FakeKumo,
+    credentials,
+)
+from .test_remove_unit import delete_device
 
 SENSOR = "sensor.room"
 ENTRY_ID = "entry"
 GONE = "SERIAL-GONE"
+DAY = 86401
+PASSWORDS = f"{PACKAGE}.pykumo2.cloud.socket.CloudSocketSession.request_adapter_status"
 
 type Setup = Callable[..., Awaitable[MockConfigEntry]]
+
+
+def _report(hass: HomeAssistant, value: str = "19") -> None:
+    hass.states.async_set(SENSOR, value, {"unit_of_measurement": "°C"}, force_update=True)
 
 
 @pytest.fixture
@@ -45,10 +65,7 @@ def adapters(kumo: FakeKumo) -> Iterator[dict[str, FakeAdapter]]:
         patch(f"{PACKAGE}.hub._local_client", connect),
         patch(f"{PACKAGE}.hub.SignedProber.probe", AsyncMock(return_value=True)),
         patch(f"{PACKAGE}.adapters.discovery.fingerprint_scan", AsyncMock(return_value=[])),
-        patch(
-            f"{PACKAGE}.pykumo2.cloud.socket.CloudSocketSession.request_adapter_status",
-            AsyncMock(return_value={}),
-        ),
+        patch(PASSWORDS, AsyncMock(return_value={})),
     ):
         yield made
 
@@ -57,7 +74,8 @@ def adapters(kumo: FakeKumo) -> Iterator[dict[str, FakeAdapter]]:
 async def setup(hass: HomeAssistant, adapters: dict[str, FakeAdapter]) -> Any:
     """Set up an entry; `local` lists the units with stored local credentials."""
     entries: list[MockConfigEntry] = []
-    hass.states.async_set(SENSOR, "19", {"unit_of_measurement": "°C"})
+    if hass.states.get(SENSOR) is None:
+        _report(hass)
 
     async def run(
         *local: str, method: str = "cloud_fetch", password: str = PASSWORD, **options: Any
@@ -89,13 +107,25 @@ async def setup(hass: HomeAssistant, adapters: dict[str, FakeAdapter]) -> Any:
             await hass.config_entries.async_unload(entry.entry_id)
 
 
-def _services(entry: MockConfigEntry) -> Any:
-    """What runs the feeders, steerers, controllers and pollers."""
-    return entry.runtime_data.services
-
-
 def _sensor_for(*serials: str) -> dict[str, Any]:
     return {serial: {"entity_id": SENSOR} for serial in serials}
+
+
+def _climate(hass: HomeAssistant, name: str) -> dict[str, Any]:
+    state = hass.states.get(f"climate.{name}")
+    assert state is not None
+    return dict(state.attributes)
+
+
+async def _pass(hass: HomeAssistant, freezer: FrozenDateTimeFactory, seconds: float) -> None:
+    freezer.tick(timedelta(seconds=seconds))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+
+async def _reload(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
 
 
 # --- which services run -------------------------------------------------------------------
@@ -104,82 +134,106 @@ def _sensor_for(*serials: str) -> dict[str, Any]:
 async def test_cloud_units_are_steered_and_local_units_are_fed(
     hass: HomeAssistant, setup: Setup, adapters: dict[str, FakeAdapter]
 ) -> None:
-    entry = await setup(
-        OFFICE,
-        remote_temp=_sensor_for(OFFICE, BEDROOM),
-        fan_park={OFFICE: {"enabled": True}},
-        fan_park_defaults={"smart_fan": True},
-        cn105_enabled=True,
-    )
-    services = _services(entry)
-    assert set(services.feeders) == {OFFICE}
-    assert set(services.steerers) == {BEDROOM}
+    await setup(OFFICE, remote_temp=_sensor_for(OFFICE, BEDROOM))
+    # The adapter is told the sensor's temperature; a steered unit only shows it.
     assert adapters[OFFICE].sent[:2] == [{"tempSource": "api"}, {"roomTemp": 19.0}]
-    # The unit's own options, or else the defaults for all units.
-    assert services.controllers[OFFICE].options.auto_off
-    assert not services.controllers[OFFICE].options.smart_fan
-    assert services.controllers[BEDROOM].options.smart_fan
-    # Only a unit with a mapped sensor offers the other temperature sources.
-    assert services.remote_temp_mapping(OFFICE) == {"entity_id": SENSOR}
-    assert set(services.cn105_pollers) == {OFFICE, BEDROOM}
+    assert set(adapters) == {OFFICE}
+    assert _climate(hass, "bedroom")["current_temperature"] == 19
 
 
-async def test_nothing_runs_without_options(
-    hass: HomeAssistant, setup: Setup, adapters: dict[str, FakeAdapter]
-) -> None:
-    services = _services(await setup(OFFICE))
-    assert not services.feeders and not services.steerers
-    assert not services.controllers and not services.cn105_pollers
-    assert services.remote_temp_mapping(OFFICE) == {}
-    assert adapters[OFFICE].sent == []
-
-
-async def test_stale_limit_and_targets_come_from_the_running_service(
+async def test_smart_control_uses_the_units_own_options_or_the_defaults(
     hass: HomeAssistant, setup: Setup
 ) -> None:
-    entry = await setup(
-        OFFICE,
-        remote_temp={
-            OFFICE: {"entity_id": SENSOR, "stale_after": 700},
-            BEDROOM: {"entity_id": SENSOR, "stale_after": 800},
-        },
+    await setup(fan_park={OFFICE: {"enabled": True}}, fan_park_defaults={"smart_fan": True})
+    assert "dynamic" not in _climate(hass, "office")["fan_modes"]
+    assert "dynamic" in _climate(hass, "bedroom")["fan_modes"]
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+async def test_cn105_is_read_only_when_enabled(
+    hass: HomeAssistant, setup: Setup, adapters: dict[str, FakeAdapter], enabled: bool
+) -> None:
+    await setup(OFFICE, cn105_enabled=enabled)
+    assert any("rawITPFrame" in body for body in adapters[OFFICE].requests) is enabled
+
+
+async def test_nothing_is_sent_without_options(
+    hass: HomeAssistant, setup: Setup, adapters: dict[str, FakeAdapter], kumo: FakeKumo
+) -> None:
+    await setup(OFFICE)
+    assert adapters[OFFICE].sent == [] and kumo.commands == []
+    assert _climate(hass, "bedroom")["current_temperature"] == 20
+    assert "dynamic" not in _climate(hass, "bedroom")["fan_modes"]
+
+
+@pytest.mark.parametrize("local", [(), (BEDROOM,)], ids=["steered", "fed"])
+@pytest.mark.parametrize(("stale_after", "speed"), [(700, ["superPowerful"]), (100, [])])
+async def test_smart_fan_trusts_the_sensor_as_long_as_the_unit_does(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    setup: Setup,
+    adapters: dict[str, FakeAdapter],
+    kumo: FakeKumo,
+    local: tuple[str, ...],
+    stale_after: int,
+    speed: list[str],
+) -> None:
+    """The room is far too cold, but the sensor last reported 300 seconds ago."""
+    await ParkRecords(hass, ENTRY_ID).async_set_smart_fan(BEDROOM, True)
+    _report(hass, "11")
+    freezer.tick(timedelta(seconds=300))
+    await setup(
+        *local,
+        remote_temp={BEDROOM: {"entity_id": SENSOR, "stale_after": stale_after}},
+        fan_park_defaults={"smart_fan": True},
     )
-    services = _services(entry)
-    assert services.remote_stale_after(OFFICE) == services.feeders[OFFICE].stale_after == 700
-    assert services.remote_stale_after(BEDROOM) == services.steerers[BEDROOM].stale_after == 800
-    state = entry.runtime_data.coordinators[OFFICE].data
-    assert services.targets(OFFICE, state) == (21, 25)
-    services.steer_records.record(BEDROOM).targets.update(heat=18.0, cool=None)
-    assert services.targets(BEDROOM, state) == (18.0, 25)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    sent = adapters[BEDROOM].sent if local else [c["commands"] for c in kumo.commands]
+    assert [c["fanSpeed"] for c in sent if "fanSpeed" in c] == speed
 
 
 async def test_steered_unit_that_gains_credentials_is_fed_instead(
-    hass: HomeAssistant, setup: Setup
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    setup: Setup,
+    adapters: dict[str, FakeAdapter],
+    kumo: FakeKumo,
 ) -> None:
-    entry = await setup(OFFICE, remote_temp=_sensor_for(BEDROOM))
-    services = _services(entry)
-    steerer = services.steerers[BEDROOM]
-    with patch.object(steerer, "async_stop", wraps=steerer.async_stop) as stop:
-        await entry.runtime_data.credentials.async_merge([credentials(BEDROOM)], verified=True)
-        await hass.async_block_till_done()
-    stop.assert_awaited_once()
-    assert not services.steerers and set(services.feeders) == {BEDROOM}
+    await setup(OFFICE, remote_temp=_sensor_for(BEDROOM))
+    assert BEDROOM not in adapters
+
+    kumo.crypto[BEDROOM] = CRYPTO
+    with patch(PASSWORDS, AsyncMock(return_value={BEDROOM: LOCAL_PASSWORD})):
+        await hass.services.async_call(
+            "button",
+            "press",
+            {"entity_id": hass.states.async_entity_ids("button")},
+            blocking=True,
+        )
+    for _ in range(4):
+        _report(hass)
+        await _pass(hass, freezer, 61)
+    assert {"tempSource": "api"} in adapters[BEDROOM].sent
+    assert {"roomTemp": 19.0} in adapters[BEDROOM].sent
 
 
 # --- leftovers from before a restart ------------------------------------------------------
 
 
-async def test_records_of_unknown_units_are_dropped(hass: HomeAssistant, setup: Setup) -> None:
-    parks, sources = ParkRecords(hass, ENTRY_ID), SourceRecords(hass, ENTRY_ID)
+async def test_records_of_unknown_units_are_dropped(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, setup: Setup, hass_storage: dict[str, Any]
+) -> None:
+    await ParkRecords(hass, ENTRY_ID).async_set(GONE, HvacMode.HEAT, 0)
+    await SourceRecords(hass, ENTRY_ID).async_set(GONE, TempSource.RETURNAIR)
     steers = SteerRecords(hass, ENTRY_ID)
-    await parks.async_set(GONE, HvacMode.HEAT, 0)
-    await sources.async_set(GONE, TempSource.RETURNAIR)
     steers.record(GONE)
     await steers.async_save()
+    stores = [f"{DOMAIN}.{ENTRY_ID}.{name}" for name in ("fan_park", "temp_source", "steer")]
+    assert all(GONE in hass_storage[key]["data"] for key in stores)
 
-    services = _services(await setup())
-    for records in (services.park_records, services.source_records, services.steer_records):
-        assert records.serials() == set()
+    await setup()
+    await _pass(hass, freezer, 60)
+    assert [hass_storage[key]["data"] for key in stores] == [{}, {}, {}]
 
 
 async def test_setpoint_is_restored_once_steering_is_turned_off(
@@ -190,12 +244,11 @@ async def test_setpoint_is_restored_once_steering_is_turned_off(
     record.targets["heat"], record.written["heat"] = 19.0, 21.0
     await records.async_save()
 
-    services = _services(await setup())
-    await hass.async_block_till_done(wait_background_tasks=True)
-    assert [c["commands"] for c in kumo.commands if c["deviceSerial"] == BEDROOM] == [
-        {"operationMode": "heat", "spHeat": 19}
+    entry = await setup()
+    await _reload(hass, entry)  # once, not at every start
+    assert [(c["deviceSerial"], c["commands"]) for c in kumo.commands] == [
+        (BEDROOM, {"operationMode": "heat", "spHeat": 19})
     ]
-    assert not services.steer_records.pending(BEDROOM)
 
 
 async def test_temperature_source_is_restored_once_feeding_is_turned_off(
@@ -203,10 +256,11 @@ async def test_temperature_source_is_restored_once_feeding_is_turned_off(
 ) -> None:
     await SourceRecords(hass, ENTRY_ID).async_set(OFFICE, TempSource.RETURNAIR)
     with patch.dict(FakeAdapter.DEFAULTS, {"tempSource": "api"}):
-        services = _services(await setup(OFFICE))
-    await hass.async_block_till_done(wait_background_tasks=True)
-    assert adapters[OFFICE].sent == [{"tempSource": "returnair"}]
-    assert not services.source_records.pending(OFFICE)
+        entry = await setup(OFFICE)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert adapters[OFFICE].sent == [{"tempSource": "returnair"}]
+        await _reload(hass, entry)
+    assert adapters[OFFICE].sent == []  # a new connection, and nothing left to restore
 
 
 async def test_parked_unit_resumes_once_auto_off_is_turned_off(
@@ -214,25 +268,47 @@ async def test_parked_unit_resumes_once_auto_off_is_turned_off(
 ) -> None:
     kumo.adapter |= {"power": 0, "operationMode": "off"}
     await ParkRecords(hass, ENTRY_ID).async_set(BEDROOM, HvacMode.HEAT, 0)
-    services = _services(await setup())
-    await hass.async_block_till_done(wait_background_tasks=True)
-    assert [c["deviceSerial"] for c in kumo.commands] == [BEDROOM]
-    assert kumo.commands[0]["commands"]["operationMode"] == "heat"
-    assert services.park_records.get(BEDROOM) is None
+    entry = await setup()
+    await _reload(hass, entry)
+    assert [(c["deviceSerial"], c["commands"]["operationMode"]) for c in kumo.commands] == [
+        (BEDROOM, "heat")
+    ]
 
 
 # --- stopping -----------------------------------------------------------------------------
 
 
-async def test_stop_order(hass: HomeAssistant, setup: Setup) -> None:
-    """Restores run while the coordinators still work, and smart control can't react to them."""
+async def test_unload_hands_the_units_back(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    setup: Setup,
+    adapters: dict[str, FakeAdapter],
+) -> None:
+    entry = await setup(
+        OFFICE, remote_temp=_sensor_for(OFFICE), fan_park_defaults={"smart_fan": True}
+    )
+    sent = adapters[OFFICE].sent
+    sent.clear()
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    assert sent == [{"tempSource": "returnair"}]
+    _report(hass)
+    await _pass(hass, freezer, 3600)
+    assert sent == [{"tempSource": "returnair"}]
+
+
+async def test_smart_control_stops_first_and_coordinators_last(
+    hass: HomeAssistant, setup: Setup
+) -> None:
+    """Smart control must not react to the restores, which need a working coordinator.
+
+    This looks inside the integration: the wrong order only shows in rare timing.
+    """
     entry = await setup(
         OFFICE,
         remote_temp=_sensor_for(OFFICE, BEDROOM),
         fan_park_defaults={"enabled": True},
         cn105_enabled=True,
     )
-    services = _services(entry)
     stopped: list[str] = []
 
     def record(cls: type, method: str) -> Any:
@@ -259,8 +335,6 @@ async def test_stop_order(hass: HomeAssistant, setup: Setup) -> None:
         "RemoteTempFeeder",
         "KumoDeviceCoordinator",
     ]
-    assert not services.controllers and not services.steerers
-    assert not services.feeders and not services.cn105_pollers
 
 
 # --- the device list ----------------------------------------------------------------------
@@ -273,22 +347,19 @@ def _device(hass: HomeAssistant, serial: str) -> dr.DeviceEntry:
 
 
 async def test_units_are_remembered_for_a_start_without_the_cloud(
-    hass: HomeAssistant, setup: Setup, kumo: FakeKumo
+    hass: HomeAssistant, setup: Setup, kumo: FakeKumo, hass_ws_client: Any
 ) -> None:
     kumo.models[OFFICE] = "MSZ-1"
     entry = await setup(OFFICE)
-    assert _device(hass, OFFICE).model == "MSZ-1"
+    # Whatever the registry holds is replaced by what the integration remembers.
+    dr.async_get(hass).async_update_device(_device(hass, OFFICE).id, name="?", model="?")
 
     kumo.down = True
-    assert await hass.config_entries.async_reload(entry.entry_id)
-    await hass.async_block_till_done()
-    devices = entry.runtime_data.devices
-    assert {s: (d.name, d.model, d.site_id) for s, d in devices.items()} == {
-        OFFICE: ("Office", "MSZ-1", SITE),
-        BEDROOM: ("Bedroom", None, SITE),
-    }
+    await _reload(hass, entry)
+    assert (_device(hass, OFFICE).name, _device(hass, OFFICE).model) == ("Office", "MSZ-1")
+    assert hass.states.get("climate.bedroom") is not None
     # An outage says nothing about which units are still in the account.
-    assert not entry.runtime_data.can_remove_unit(BEDROOM)
+    assert not await delete_device(hass, hass_ws_client, _device(hass, BEDROOM))
 
 
 async def test_cloud_outage_without_stored_units_retries(
@@ -309,30 +380,27 @@ async def test_rejected_login_asks_to_sign_in_only_if_a_unit_needs_the_cloud(
 
 
 async def test_daily_refresh_adds_and_renames_units(
-    hass: HomeAssistant, setup: Setup, kumo: FakeKumo
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, setup: Setup, kumo: FakeKumo
 ) -> None:
     del kumo.units[BEDROOM]
-    entry = await setup(fan_park_defaults={"enabled": True})
-    hub = entry.runtime_data
-    assert set(hub.devices) == {OFFICE}
+    await setup(fan_park_defaults={"smart_fan": True})
+    assert hass.states.get("climate.bedroom") is None
 
     kumo.units = {OFFICE: "Study", BEDROOM: "Bedroom"}
     kumo.models[OFFICE] = "MSZ-2"
-    await hub.async_refresh_inventory()
-    await hass.async_block_till_done()
+    await _pass(hass, freezer, DAY)
     assert (_device(hass, OFFICE).name, _device(hass, OFFICE).model) == ("Study", "MSZ-2")
-    assert hass.states.get("climate.bedroom") is not None
-    assert set(_services(entry).controllers) == {OFFICE, BEDROOM}
+    assert "dynamic" in _climate(hass, "bedroom")["fan_modes"]
 
 
 async def test_rejected_login_during_refresh_raises_a_repair(
-    hass: HomeAssistant, setup: Setup, kumo: FakeKumo
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, setup: Setup
 ) -> None:
-    hub = (await setup(OFFICE)).runtime_data
+    await setup(OFFICE)
     issue = (DOMAIN, f"cloud_auth_failed_{ENTRY_ID}")
     zones = f"{PACKAGE}.adapters.CloudInventory.async_zones"
     with patch(zones, AsyncMock(side_effect=AuthenticationError("no"))):
-        await hub.async_refresh_inventory()
+        await _pass(hass, freezer, DAY)
     assert ir.async_get(hass).async_get_issue(*issue)
-    await hub.async_refresh_inventory()
+    await _pass(hass, freezer, DAY)
     assert not ir.async_get(hass).async_get_issue(*issue)
