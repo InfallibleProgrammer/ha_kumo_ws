@@ -21,7 +21,6 @@ from .adapters import (
     PasswordSource,
     SignedProber,
     SubnetScanner,
-    ZoneRecord,
     async_default_cidrs,
 )
 from .cloud_client import cloud_http_client
@@ -52,6 +51,7 @@ from .const import (
     new_device_signal,
 )
 from .coordinator import KumoDevice, KumoDeviceCoordinator
+from .inventory import UnitInventory, Units
 from .pykumo2.clock import SystemClock
 from .pykumo2.cloud.budget import CloudCallLedger
 from .pykumo2.cloud.codec import CloudCodec
@@ -80,7 +80,6 @@ from .unit_services import UnitServices
 _LOGGER = logging.getLogger(__name__)
 
 type KumoConfigEntry = ConfigEntry[KumoHub]
-type _Inventory = dict[str, tuple[KumoDevice, dict[str, Any]]]
 
 ISSUE_CLOUD_AUTH = "cloud_auth_failed"
 
@@ -110,8 +109,6 @@ class KumoHub:
         self.local_capable = self.method is not SetupMethod.CLOUD_WS
         self.policy = RoutingPolicy.for_setup(self.method, self._mode(), has_cloud=self.has_cloud)
         self.devices: dict[str, KumoDevice] = {}
-        # Every serial in the latest cloud listing; None until one succeeds.
-        self._listed: frozenset[str] | None = None
         self.links: dict[str, DeviceLink] = {}
         self.coordinators: dict[str, KumoDeviceCoordinator] = {}
         self.stopping = False
@@ -181,6 +178,9 @@ class KumoHub:
                 self.clock,
                 cidrs_provider=lambda: list(self._cidrs),
             )
+        self.inventory = UnitInventory(
+            self.rest, self.codec, self.credentials, self.ledger, self._site_ids
+        )
 
     def _mode(self) -> ConnectionMode:
         default = ConnectionMode(DEFAULT_MODE_BY_METHOD[self.method])
@@ -331,24 +331,6 @@ class KumoHub:
                 self.local.update_address(serial, address)
                 self._known[serial] = (self._known[serial][0], address)
 
-    def _stored_inventory(self) -> _Inventory:
-        if self.credentials is None:
-            return {}
-        serials = {*self.credentials.all(), *self.credentials.meta_serials()}
-        return {serial: (self._stored_device(serial), {}) for serial in sorted(serials)}
-
-    def _stored_device(self, serial: str) -> KumoDevice:
-        assert self.credentials is not None
-        unit = self.credentials.get(serial)
-        meta = self.credentials.meta(serial)
-        return KumoDevice(
-            serial=serial,
-            name=meta.get("name") or (unit.label if unit else "") or serial,
-            site_id=meta.get("site_id", ""),
-            mac=(unit.mac if unit else "") or meta.get("mac", ""),
-            model=meta.get("model"),
-        )
-
     def _cloud_required(self, serials: Iterable[str]) -> bool:
         """Cloud is required unless every unit has a started local route."""
         serials = tuple(serials)
@@ -366,12 +348,12 @@ class KumoHub:
             or link.state in (LinkState.AUTH_STALE, LinkState.NO_CREDENTIALS)
         )
 
-    async def _async_load_inventory(self) -> _Inventory:
-        stored = self._stored_inventory()
+    async def _async_load_inventory(self) -> Units:
+        stored = self.inventory.stored()
         if not self.has_cloud:
             return stored
         try:
-            inventory = await self._async_cloud_inventory()
+            inventory = await self.inventory.async_fetch()
         except AuthenticationError as err:
             if self._cloud_required(stored):
                 raise ConfigEntryAuthFailed(
@@ -389,55 +371,7 @@ class KumoHub:
                 translation_placeholders={"error": type(err).__name__},
             ) from err
         self._clear_auth_issue()
-        await self._async_save_inventory(inventory)
         return inventory
-
-    async def _async_cloud_inventory(self) -> _Inventory:
-        assert self.rest is not None and self.codec is not None
-        result: _Inventory = {}
-        records: list[ZoneRecord] = await CloudInventory(self.rest, self._site_ids).async_zones()
-        self._listed = frozenset(record.serial for record in records if record.serial)
-        for record in records:
-            decoded = self.codec.decode_zone(record.zone)
-            if decoded is None:
-                continue
-            serial, values = decoded
-            meta = self.credentials.meta(serial) if self.credentials is not None else {}
-            unit = self.credentials.get(serial) if self.credentials is not None else None
-            has_mhk2 = record.adapter.get("hasMhk2")
-            device = KumoDevice(
-                serial=serial,
-                name=values.get("name") or serial,
-                site_id=record.site_id,
-                mac=record.mac or (unit.mac if unit else "") or meta.get("mac", ""),
-                model=values.get("model_number") or meta.get("model"),
-                has_mhk2=has_mhk2 if isinstance(has_mhk2, bool) else None,
-            )
-            result[serial] = (device, values)
-        for serial, (device, values) in result.items():
-            if not self.ledger.allow(False):
-                continue
-            try:
-                details = await self.rest.get_device(serial)
-            except KumoError as err:
-                _LOGGER.debug("Device details for %s unavailable: %s", serial, err)
-                continue
-            extra = self.codec.decode_device(details)
-            device.model = extra.get("model_number") or device.model
-            result[serial] = (device, {**extra, **values})
-        return result
-
-    async def _async_save_inventory(self, inventory: _Inventory) -> None:
-        """Cache names, sites and models so local-capable entries start offline."""
-        creds = self.credentials
-        if creds is None:
-            return
-        for serial, (device, _values) in inventory.items():
-            meta = {"name": device.name, "site_id": device.site_id, "mac": device.mac}
-            if device.model:
-                meta["model"] = device.model
-            if any(creds.meta(serial).get(k) != v for k, v in meta.items()):
-                await creds.async_set_meta(serial, **meta)
 
     async def _async_add_device(self, device: KumoDevice, seed: Mapping[str, Any]) -> None:
         if self.stopping:
@@ -485,7 +419,7 @@ class KumoHub:
 
     def can_remove_unit(self, serial: str) -> bool:
         """The latest cloud listing no longer has this unit, and it doesn't answer locally."""
-        if self._listed is None or serial in self._listed:
+        if self.inventory.listed is None or serial in self.inventory.listed:
             return False
         coordinator = self.coordinators.get(serial)
         return coordinator is None or not coordinator.link_is_local
@@ -518,7 +452,7 @@ class KumoHub:
     async def _async_refresh_inventory(self) -> None:
         """Daily: update names and add new devices."""
         try:
-            inventory = await self._async_cloud_inventory()
+            inventory = await self.inventory.async_fetch()
         except AuthenticationError:
             self._create_auth_issue()
             return
@@ -526,7 +460,6 @@ class KumoHub:
             _LOGGER.debug("Inventory refresh failed: %s", err)
             return
         self._clear_auth_issue()
-        await self._async_save_inventory(inventory)
         registry = dr.async_get(self.hass)
         for serial, (device, seed) in inventory.items():
             known = self.devices.get(serial)
@@ -618,7 +551,7 @@ class KumoHub:
             if link is None:
                 if serial not in self.devices:
                     self.async_spawn(
-                        self._async_add_new_device(self._stored_device(serial), {}),
+                        self._async_add_new_device(self.inventory.stored_device(serial), {}),
                         f"{serial} add",
                     )
                 continue
