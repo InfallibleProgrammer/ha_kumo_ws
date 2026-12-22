@@ -515,7 +515,7 @@ class KumoConfigFlow(ConfigFlow, domain=DOMAIN):
         if self._method is not SetupMethod.CLOUD_WS:
             return {s: _label(s, unit.label) for s, unit in sorted(self._units.items())}
         clock = SystemClock()
-        rest, _tokens = _cloud_client(self, self._login, clock, CloudCallLedger(clock))
+        rest, tokens = _cloud_client(self, self._login, clock, CloudCallLedger(clock))
         try:
             infos = await CloudInventory(rest, self._site_ids).async_list_units()
         except Exception as err:
@@ -523,6 +523,7 @@ class KumoConfigFlow(ConfigFlow, domain=DOMAIN):
             return {}
         finally:
             await rest.async_close()
+            self._refresh_token = tokens.refresh_token or self._refresh_token
         return {i.serial: _label(i.serial, i.label) for i in sorted(infos, key=lambda i: i.serial)}
 
     async def async_step_remote_sensors(
