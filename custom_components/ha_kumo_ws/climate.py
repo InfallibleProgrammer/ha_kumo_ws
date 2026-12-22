@@ -126,14 +126,14 @@ class KumoClimate(KumoEntity, ClimateEntity):
 
     @property
     def _controller(self) -> SmartController | None:
-        return self.coordinator.hub.controllers.get(self.coordinator.serial)
+        return self.coordinator.hub.services.controllers.get(self.coordinator.serial)
 
     @property
     def _steerer(self) -> SetpointSteerer | None:
-        return self.coordinator.hub.steerers.get(self.coordinator.serial)
+        return self.coordinator.hub.services.steerers.get(self.coordinator.serial)
 
     def _targets(self) -> tuple[float | None, float | None]:
-        return self.coordinator.hub.targets(self.coordinator.serial, self.state_data)
+        return self.coordinator.hub.services.targets(self.coordinator.serial, self.state_data)
 
     @property
     def _parked_mode(self) -> HvacMode | None:
@@ -149,7 +149,7 @@ class KumoClimate(KumoEntity, ClimateEntity):
     def _cancel_park(self) -> None:
         if (controller := self._controller) is not None:
             controller.async_cancel()
-        elif self.coordinator.hub.park_records.pop(self.coordinator.serial) is not None:
+        elif self.coordinator.hub.services.park_records.pop(self.coordinator.serial) is not None:
             self.coordinator.async_update_listeners()
 
     def _validated(self, mode: HVACMode) -> Command:

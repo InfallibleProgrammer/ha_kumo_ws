@@ -1330,7 +1330,7 @@ class KumoOptionsFlow(OptionsFlowWithReload):
         """Fetch credentials from the cloud now (currently broken)."""
         hub = self._hub()
         if self._task is None:
-            if hub is None or hub.credentials is None or hub._stopping:
+            if hub is None or hub.credentials is None or hub.stopping:
                 return self.async_abort(reason="not_loaded")
             serials = sorted({*hub.devices, *hub.credentials.all()})
             self._task = hub.async_create_task(

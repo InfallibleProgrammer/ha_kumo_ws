@@ -433,13 +433,13 @@ class SmartController(UnitController):
         return math.floor(share * (count - 1) + 0.5)
 
     def _targets(self, state: DeviceState) -> tuple[float | None, float | None]:
-        return self._coordinator.hub.targets(self._serial, state)
+        return self._coordinator.hub.services.targets(self._serial, state)
 
     def _temperature(self, state: DeviceState, now: float) -> float | None:
         if self.entity_id:
             return fresh_celsius(
                 self._hass.states.get(self.entity_id),
-                self._coordinator.hub.remote_stale_after(self._serial),
+                self._coordinator.hub.services.remote_stale_after(self._serial),
             )
         if state.updated_at is None or now - state.updated_at > STALE_S:
             return None

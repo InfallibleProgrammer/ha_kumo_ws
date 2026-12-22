@@ -76,7 +76,7 @@ STAGES = [name.lower() for name in STAGE_NAMES.values()]
 
 
 def _setpoint_shift(c: KumoDeviceCoordinator) -> StateType:
-    steerer = c.hub.steerers.get(c.serial)
+    steerer = c.hub.services.steerers.get(c.serial)
     return None if steerer is None else steerer.shift
 
 
@@ -291,7 +291,7 @@ async def async_setup_entry(
                     description.key
                 ):
                     continue
-                if description.steered and coordinator.serial not in hub.steerers:
+                if description.steered and coordinator.serial not in hub.services.steerers:
                     continue
                 if description.dynamic and description.value_fn(coordinator) is None:
                     continue
@@ -353,7 +353,9 @@ class KumoSteerSensor(KumoSensor):
 
     @property
     def available(self) -> bool:
-        return super().available and self.coordinator.serial in self.coordinator.hub.steerers
+        return (
+            super().available and self.coordinator.serial in self.coordinator.hub.services.steerers
+        )
 
 
 class KumoWirelessSensor(KumoEntity, SensorEntity):

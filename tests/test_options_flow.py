@@ -227,7 +227,7 @@ async def test_smart_control_defaults(hass: HomeAssistant, load_entry: LoadEntry
     assert result["description_placeholders"]["enabled"] == "-"
     await _next(hass, result, smart_fan=True, enabled=False)
     assert entry.options["fan_park_defaults"] == {"smart_fan": True, "enabled": False}
-    assert set(entry.runtime_data.controllers) == {OFFICE, BEDROOM}
+    assert set(entry.runtime_data.services.controllers) == {OFFICE, BEDROOM}
 
 
 async def test_tune_one_unit_then_return_to_defaults(
@@ -241,7 +241,7 @@ async def test_tune_one_unit_then_return_to_defaults(
     stored = entry.options["fan_park"][OFFICE]
     assert (stored["full_speed_at"], stored["restart_margin"]) == (2.0, 1.0)
     assert (stored["dwell"], stored["fan_hold"]) == (180, 120)
-    assert set(entry.runtime_data.controllers) == {OFFICE}
+    assert set(entry.runtime_data.services.controllers) == {OFFICE}
 
     result = await _open(hass, entry, "fan_park")
     assert result["description_placeholders"]["enabled"] == OFFICE_LABEL

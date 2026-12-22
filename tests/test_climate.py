@@ -254,7 +254,7 @@ async def parked(hass: HomeAssistant, load_entry: LoadEntry) -> MockConfigEntry:
     """Auto off turned the unit off past its target; Home Assistant still shows heat."""
     entry = await load_entry(fan_park_defaults={"enabled": True})
     hub = entry.runtime_data
-    await hub.park_records.async_set(OFFICE, HvacMode.HEAT, hub.clock.now())
+    await hub.services.park_records.async_set(OFFICE, HvacMode.HEAT, hub.clock.now())
     _push(entry, power=0, operationMode="off")
     return entry
 
@@ -285,7 +285,7 @@ async def test_action_ends_parking(
     await _call(hass, action, **data)
     assert _sent(kumo) == commands
     assert _state(hass).state == state
-    assert parked.runtime_data.park_records.get(OFFICE) is None
+    assert parked.runtime_data.services.park_records.get(OFFICE) is None
 
 
 async def test_choosing_the_parked_mode_keeps_it_parked(

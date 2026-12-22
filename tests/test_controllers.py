@@ -50,8 +50,10 @@ class FakeUnit:
         self.hub = SimpleNamespace(
             clock=SystemClock(),
             cn105_interval=90,
-            targets=lambda _serial, state: (state.sp_heat, state.sp_cool),
-            remote_stale_after=lambda _serial: 900.0,
+            services=SimpleNamespace(
+                targets=lambda _serial, state: (state.sp_heat, state.sp_cool),
+                remote_stale_after=lambda _serial: 900.0,
+            ),
         )
         self.sent: list[Any] = []
         self.gate: asyncio.Event | None = None  # commands wait here while set

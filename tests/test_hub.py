@@ -91,7 +91,7 @@ async def setup(hass: HomeAssistant, adapters: dict[str, FakeAdapter]) -> Any:
 
 def _services(entry: MockConfigEntry) -> Any:
     """What runs the feeders, steerers, controllers and pollers."""
-    return entry.runtime_data
+    return entry.runtime_data.services
 
 
 def _sensor_for(*serials: str) -> dict[str, Any]:

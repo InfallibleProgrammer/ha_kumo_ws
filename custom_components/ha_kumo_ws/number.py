@@ -65,7 +65,7 @@ class KumoRoomTempOffset(KumoEntity, NumberEntity):
     def available(self) -> bool:
         """Unavailable while a remote sensor steers the setpoint."""
         hub = self.coordinator.hub
-        return super().available and self.coordinator.serial not in hub.steerers
+        return super().available and self.coordinator.serial not in hub.services.steerers
 
     @property
     def native_value(self) -> float | None:

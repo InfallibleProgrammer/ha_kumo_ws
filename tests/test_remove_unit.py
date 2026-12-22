@@ -59,7 +59,7 @@ async def test_unit_that_left_the_account_can_be_deleted(
     hass: HomeAssistant, entry: MockConfigEntry, kumo: FakeKumo, hass_ws_client: Any
 ) -> None:
     hub = entry.runtime_data
-    assert BEDROOM in hub.steerers and BEDROOM in hub.controllers
+    assert BEDROOM in hub.services.steerers and BEDROOM in hub.services.controllers
     del kumo.units[BEDROOM]
     await hub.async_refresh_inventory()
     kumo.commands.clear()
@@ -69,9 +69,16 @@ async def test_unit_that_left_the_account_can_be_deleted(
     assert _device(hass, entry, BEDROOM) is None
     entities = er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
     assert not [e for e in entities if BEDROOM in e.unique_id]
-    for owned in (hub.devices, hub.links, hub.coordinators, hub.steerers, hub.controllers):
+    services = hub.services
+    for owned in (
+        hub.devices,
+        hub.links,
+        hub.coordinators,
+        services.steerers,
+        services.controllers,
+    ):
         assert BEDROOM not in owned
-    assert hub.steer_records.get(BEDROOM) is None
+    assert services.steer_records.get(BEDROOM) is None
     assert kumo.commands == []  # nothing is sent to a unit that is gone
 
     # The other unit keeps running.
