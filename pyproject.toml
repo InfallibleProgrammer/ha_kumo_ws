@@ -23,6 +23,8 @@ dev = [
 ]
 
 [tool.pytest.ini_options]
+# Load Home Assistant first: it fails to import if another plugin (respx) imports httpx before it.
+addopts = "-p pytest_homeassistant"
 asyncio_mode = "auto"
 testpaths = ["tests"]
 pythonpath = ["."]
