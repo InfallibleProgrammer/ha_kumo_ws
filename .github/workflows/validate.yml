@@ -12,6 +12,7 @@ on:
 
 permissions: {}
 
+# A new push cancels the run still going for the previous commit.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
