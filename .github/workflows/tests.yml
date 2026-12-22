@@ -1,7 +1,12 @@
 name: Tests
 
+# Job time limits in these workflows: three times the slowest of the last 50 runs, rounded
+# up to whole minutes.
+
 on:
+  # Branches are checked through their pull request.
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -16,6 +21,7 @@ jobs:
   lint:
     name: Lint (ruff)
     runs-on: ubuntu-latest
+    timeout-minutes: 2
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -30,6 +36,7 @@ jobs:
   typecheck:
     name: Type check (mypy)
     runs-on: ubuntu-latest
+    timeout-minutes: 2
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -44,6 +51,7 @@ jobs:
   test:
     name: Tests (pytest)
     runs-on: ubuntu-latest
+    timeout-minutes: 2
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
