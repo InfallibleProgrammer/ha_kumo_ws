@@ -3,16 +3,15 @@
 import asyncio
 import logging
 import math
-from collections.abc import Callable, Coroutine, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any, Self
 
 from homeassistant.components.climate.const import HVACAction
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
-from homeassistant.helpers.event import async_track_state_change_event, async_track_time_interval
 from homeassistant.helpers.storage import Store
 
 from .action import unit_action
@@ -32,6 +31,7 @@ from .const import (
     DOMAIN,
     FP_LIMITS,
 )
+from .controller import UnitController
 from .coordinator import KumoDeviceCoordinator
 from .pykumo2.domain.commands import SetFanSpeed, SetMode, SetPower
 from .pykumo2.domain.enums import FanSpeed, HvacMode
@@ -231,8 +231,10 @@ async def async_release(
     records.pop(coordinator.serial)
 
 
-class SmartController:
+class SmartController(UnitController):
     """Sets one unit's fan speed from demand, and powers it off past the setpoint and back on."""
+
+    _task_label = "smart control"
 
     def __init__(
         self,
@@ -244,18 +246,10 @@ class SmartController:
         options: ControlOptions,
         entity_id: str | None,
     ) -> None:
-        self._hass = hass
-        self._entry = entry
-        self._coordinator = coordinator
+        super().__init__(hass, entry, coordinator)
         self._records = records
-        self._serial = coordinator.serial
-        self._clock = coordinator.hub.clock
         self.options = options
         self.entity_id = entity_id
-        self._tasks: set[asyncio.Task[None]] = set()
-        self._unsubs: list[Callable[[], None]] = []
-        self._busy = 0
-        self._stopping = False
         self._epoch = 0
         now = self._clock.now()
         self._power = coordinator.data.power
@@ -283,27 +277,12 @@ class SmartController:
 
     @callback
     def async_start(self) -> None:
-        self._unsubs.append(self._coordinator.async_add_listener(self._evaluate))
-        self._unsubs.append(
-            async_track_time_interval(
-                self._hass, self._on_tick, timedelta(seconds=EVAL_S), cancel_on_shutdown=True
-            )
-        )
+        """Start evaluating. After a stop, a parked unit stays parked and its record persists."""
+        self._on_coordinator(self._evaluate)
+        self._on_interval(EVAL_S, self._on_tick)
         if self.entity_id:
-            self._unsubs.append(
-                async_track_state_change_event(self._hass, [self.entity_id], self._on_sensor)
-            )
+            self._on_entity(self.entity_id, self._on_sensor)
         self._evaluate()
-
-    async def async_stop(self) -> None:
-        """Stop evaluating; a parked unit stays parked and its record persists."""
-        self._stopping = True
-        while self._unsubs:
-            self._unsubs.pop()()
-        tasks = list(self._tasks)
-        for task in tasks:
-            task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
 
     @callback
     def async_cancel(self) -> None:
@@ -317,11 +296,8 @@ class SmartController:
         if (mode := self.parked_mode) is None:
             return
         self._epoch += 1
-        self._busy += 1
-        try:
+        with self._hold():
             error = await self._async_send_resume(mode)
-        finally:
-            self._busy -= 1
         self._coordinator.async_update_listeners()
         if error is not None:
             raise error
@@ -332,14 +308,6 @@ class SmartController:
             self._fan_at = None
         await self._records.async_set_smart_fan(self._serial, on)
         self._coordinator.async_update_listeners()
-
-    def _spawn(self, coro: Coroutine[Any, Any, None], what: str) -> None:
-        self._busy += 1
-        task = self._entry.async_create_background_task(
-            self._hass, coro, f"{DOMAIN} {self._serial} smart control {what}"
-        )
-        self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
 
     @callback
     def _on_tick(self, _now: datetime) -> None:
@@ -496,26 +464,24 @@ class SmartController:
         return any(side is not False for side in sides)
 
     async def _async_set_fan(self, speed: FanSpeed) -> None:
-        try:
-            if self.smart_fan_active and self.parked_mode is None:
-                await self._coordinator.async_execute(SetFanSpeed(speed))
-        except HomeAssistantError as err:
-            _LOGGER.warning("Could not set the fan speed of %s: %s", self._serial, err)
-        finally:
-            self._busy -= 1
+        with self._hold():
+            try:
+                if self.smart_fan_active and self.parked_mode is None:
+                    await self._coordinator.async_execute(SetFanSpeed(speed))
+            except HomeAssistantError as err:
+                _LOGGER.warning("Could not set the fan speed of %s: %s", self._serial, err)
 
     async def _async_park(self, mode: HvacMode) -> None:
         epoch, on_since = self._epoch, self._on_since
         error: HomeAssistantError | None = None
         self._temp_lost_at = None
-        try:
-            await self._records.async_set(self._serial, mode, self._clock.now())
-            if epoch == self._epoch:
-                await self._coordinator.async_execute(SetPower(False))
-        except HomeAssistantError as err:
-            error = err
-        finally:
-            self._busy -= 1
+        with self._hold():
+            try:
+                await self._records.async_set(self._serial, mode, self._clock.now())
+                if epoch == self._epoch:
+                    await self._coordinator.async_execute(SetPower(False))
+            except HomeAssistantError as err:
+                error = err
         if epoch != self._epoch:
             return
         now = self._clock.now()
@@ -536,10 +502,8 @@ class SmartController:
         self._coordinator.async_update_listeners()
 
     async def _async_resume(self, mode: HvacMode) -> None:
-        try:
+        with self._hold():
             error = await self._async_send_resume(mode)
-        finally:
-            self._busy -= 1
         if error is not None:
             _LOGGER.warning("Could not resume %s: %s", self._serial, error)
         self._coordinator.async_update_listeners()

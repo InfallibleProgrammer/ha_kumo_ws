@@ -3,7 +3,7 @@
 import asyncio
 import logging
 import math
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -16,16 +16,13 @@ from homeassistant.const import (
 )
 from homeassistant.core import Event, EventStateChangedData, HassJob, HomeAssistant, State, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
-from homeassistant.helpers.event import (
-    async_call_later,
-    async_track_state_change_event,
-    async_track_time_interval,
-)
+from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import TemperatureConverter
 
 from .const import DOMAIN, RT_STALE_MAX, RT_STALE_MIN
+from .controller import UnitController
 from .coordinator import KumoDeviceCoordinator
 from .pykumo2.domain.commands import InjectRoomTemp, SetTempSource
 from .pykumo2.domain.enums import TempSource
@@ -198,11 +195,13 @@ async def async_restore_source(coordinator: KumoDeviceCoordinator, records: Sour
     await records.async_pop(serial)
 
 
-class RemoteTempFeeder:
+class RemoteTempFeeder(UnitController):
     """Injects the mapped sensor on change (debounced) and on a heartbeat."""
 
     # With manage_source the previous tempSource is restored if the sensor is lost or on unload.
     # Injection pauses while the unit reports a source other than api (user override).
+
+    _task_label = "remote temp"
 
     def __init__(
         self,
@@ -217,9 +216,7 @@ class RemoteTempFeeder:
         stale_after: float | None,
         lost_after: float,
     ) -> None:
-        self._hass = hass
-        self._entry = entry
-        self._coordinator = coordinator
+        super().__init__(hass, entry, coordinator)
         self._records = records
         self.entity_id = entity_id
         self._interval = max(float(interval), MIN_INTERVAL_S)
@@ -228,8 +225,6 @@ class RemoteTempFeeder:
         self._stale_after = timedelta(seconds=default_stale_after(stale_after))
         self._lost_after = lost_after
         self._lock = asyncio.Lock()
-        self._tasks: set[asyncio.Task[None]] = set()
-        self._unsubs: list[Callable[[], None]] = []
         self._unsub_debounce: Callable[[], None] | None = None
         self._unsub_lost: Callable[[], None] | None = None
         self._debounce_job = HassJob(self._on_debounce, cancel_on_shutdown=True)
@@ -238,7 +233,6 @@ class RemoteTempFeeder:
         self._managed = False
         self._paused = False
         self._lost = False
-        self._stopping = False
 
     @property
     def managed(self) -> bool:
@@ -247,26 +241,10 @@ class RemoteTempFeeder:
 
     @callback
     def async_start(self) -> None:
-        self._unsubs.append(
-            async_track_state_change_event(self._hass, [self.entity_id], self._on_state)
-        )
-        self._unsubs.append(
-            async_track_time_interval(
-                self._hass,
-                self._on_heartbeat,
-                timedelta(seconds=self._interval),
-                cancel_on_shutdown=True,
-            )
-        )
+        self._on_entity(self.entity_id, self._on_state)
+        self._on_interval(self._interval, self._on_heartbeat)
         if self._auto_stale:
-            self._unsubs.append(
-                async_track_time_interval(
-                    self._hass,
-                    self._on_derive,
-                    timedelta(seconds=DERIVE_INTERVAL_S),
-                    cancel_on_shutdown=True,
-                )
-            )
+            self._on_interval(DERIVE_INTERVAL_S, self._on_derive)
             self._spawn(self._async_derive_stale_after(), "derive")
         if self._value() is None:
             self._start_lost_timer()
@@ -275,17 +253,14 @@ class RemoteTempFeeder:
 
     async def async_stop(self) -> None:
         """Cancel timers and pending work, then restore the previous source."""
-        self._stopping = True
-        while self._unsubs:
-            self._unsubs.pop()()
-        self._cancel_debounce()
-        self._cancel_lost_timer()
-        tasks = list(self._tasks)
-        for task in tasks:
-            task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
+        await super().async_stop()
         await self._async_restore()
         async_clear_unit_issue(self._hass, ISSUE_REMOTE_TEMP_LOST, self._coordinator.serial)
+
+    @callback
+    def _cancel_timers(self) -> None:
+        self._cancel_debounce()
+        self._cancel_lost_timer()
 
     def _value(self) -> float | None:
         return state_celsius(self._hass.states.get(self.entity_id))
@@ -311,13 +286,6 @@ class RemoteTempFeeder:
         return self._managed or (
             self._manage_source and self._records.pending(self._coordinator.serial)
         )
-
-    def _spawn(self, coro: Coroutine[Any, Any, None], what: str) -> None:
-        task = self._entry.async_create_background_task(
-            self._hass, coro, f"{DOMAIN} {self._coordinator.serial} remote temp {what}"
-        )
-        self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
 
     @callback
     def _on_state(self, event: Event[EventStateChangedData]) -> None:
