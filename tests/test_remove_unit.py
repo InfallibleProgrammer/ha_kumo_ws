@@ -1,13 +1,9 @@
 """Deleting units that left the Kumo account, and what diagnostics reveal."""
 
-import base64
 import json
-import time
-from collections.abc import Iterator
 from typing import Any
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 
-import httpx
 import pytest
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
@@ -19,95 +15,18 @@ from custom_components.ha_kumo_ws.const import DOMAIN
 from custom_components.ha_kumo_ws.diagnostics import async_get_config_entry_diagnostics
 from custom_components.ha_kumo_ws.pykumo2.domain.enums import LinkState
 
-PACKAGE = "custom_components.ha_kumo_ws"
-SITE = "site-1234"
-OFFICE, BEDROOM = "SERIAL-OFFICE", "SERIAL-BEDROOM"
-
-
-def _jwt(lifetime: float) -> str:
-    def part(obj: object) -> str:
-        return base64.urlsafe_b64encode(json.dumps(obj).encode()).decode().rstrip("=")
-
-    return f"{part({'alg': 'none'})}.{part({'exp': time.time() + lifetime})}.sig"
-
-
-class FakeKumo:
-    """Kumo Cloud with one site; `units` maps serial to name."""
-
-    def __init__(self) -> None:
-        self.units = {OFFICE: "Office", BEDROOM: "Bedroom"}
-        self.down = False
-        self.commands: list[dict[str, Any]] = []
-
-    def handle(self, request: httpx.Request) -> httpx.Response:
-        path = request.url.path
-        if path == "/v3/refresh":
-            return httpx.Response(200, json={"access": _jwt(1200), "refresh": _jwt(86400)})
-        if self.down:
-            return httpx.Response(503)
-        if path == "/v3/sites/":
-            return httpx.Response(200, json=[{"id": SITE, "name": "Home"}])
-        if path == f"/v3/sites/{SITE}/zones":
-            return httpx.Response(200, json=[self._zone(s, n) for s, n in self.units.items()])
-        if path == "/v3/devices/send-command":
-            self.commands.append(json.loads(request.content))
-        return httpx.Response(200, json={})
-
-    @staticmethod
-    def _zone(serial: str, name: str) -> dict[str, Any]:
-        adapter = {
-            "deviceSerial": serial,
-            "connected": True,
-            "power": 1,
-            "operationMode": "heat",
-            "roomTemp": 20,
-            "spHeat": 21,
-            "spCool": 25,
-        }
-        return {"name": name, "adapter": adapter}
-
-
-@pytest.fixture(autouse=True)
-def _custom_integration(enable_custom_integrations: None) -> None:
-    """Let Home Assistant load the integration from custom_components."""
+from .conftest import LoadEntry
+from .kumo import BEDROOM, OFFICE, SITE, FakeKumo
 
 
 @pytest.fixture
-def kumo() -> Iterator[FakeKumo]:
-    fake = FakeKumo()
-    client = httpx.AsyncClient(transport=httpx.MockTransport(fake.handle))
-    socket = f"{PACKAGE}.pykumo2.cloud.socket.CloudSocketSession"
-    with (
-        patch(f"{PACKAGE}.hub.cloud_http_client", return_value=client),
-        patch(f"{socket}.acquire", AsyncMock()),
-        patch(f"{socket}.release", AsyncMock()),
-    ):
-        yield fake
-
-
-@pytest.fixture
-async def entry(hass: HomeAssistant, kumo: FakeKumo) -> MockConfigEntry:
+async def entry(hass: HomeAssistant, load_entry: LoadEntry) -> MockConfigEntry:
     """A loaded cloud entry; a room sensor steers the bedroom, which also has smart control."""
     hass.states.async_set("sensor.bedroom", "19", {"unit_of_measurement": "°C"})
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        version=2,
-        unique_id="user@example.com",
-        data={
-            "setup_method": "cloud_ws",
-            "username": "user@example.com",
-            "refresh_token": _jwt(86400),
-            "site_ids": [SITE],
-        },
-        options={
-            "remote_temp": {BEDROOM: {"entity_id": "sensor.bedroom"}},
-            "fan_park": {BEDROOM: {"enabled": True}},
-        },
+    return await load_entry(
+        remote_temp={BEDROOM: {"entity_id": "sensor.bedroom"}},
+        fan_park={BEDROOM: {"enabled": True}},
     )
-    entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
-    return entry
 
 
 def _device(hass: HomeAssistant, entry: MockConfigEntry, identifier: str) -> dr.DeviceEntry | None:

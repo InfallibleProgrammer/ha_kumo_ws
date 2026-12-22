@@ -1,0 +1,293 @@
+"""The Configure menu."""
+
+from collections.abc import Iterator
+from typing import Any
+from unittest.mock import AsyncMock, patch
+
+import pytest
+from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType, InvalidData
+from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
+from pytest_homeassistant.common import MockConfigEntry
+
+from custom_components.ha_kumo_ws.const import DOMAIN
+from custom_components.ha_kumo_ws.pykumo2.credentials.models import Secret, UnitCredentials
+from custom_components.ha_kumo_ws.storage import async_load_service, async_save_units
+
+from .conftest import PACKAGE, LoadEntry
+from .kumo import BEDROOM, CRYPTO, LOCAL_PASSWORD, OFFICE, FakeKumo
+
+LOCAL = "local:test"
+OFFICE_LABEL = f"Office ({OFFICE})"
+
+
+@pytest.fixture
+def no_setup() -> Iterator[None]:
+    """Saving options reloads the entry; don't contact a local unit."""
+    with patch(f"{PACKAGE}.async_setup_entry", return_value=True):
+        yield
+
+
+@pytest.fixture
+async def local(hass: HomeAssistant, kumo: FakeKumo, no_setup: None) -> MockConfigEntry:
+    """An entry with one local unit and no cloud login, not loaded."""
+    unit = UnitCredentials(
+        OFFICE, Secret(LOCAL_PASSWORD), Secret(CRYPTO), label="Office", address="192.0.2.10"
+    )
+    await async_save_units(hass, LOCAL, [unit])
+    entry = MockConfigEntry(
+        domain=DOMAIN, version=2, unique_id=LOCAL, data={"setup_method": "local_backup"}
+    )
+    entry.add_to_hass(hass)
+    return entry
+
+
+async def _open(hass: HomeAssistant, entry: MockConfigEntry, *path: str) -> Any:
+    result: Any = await hass.config_entries.options.async_init(entry.entry_id)
+    for step in path:
+        assert result["type"] is FlowResultType.MENU
+        result = await _next(hass, result, next_step_id=step)
+    return result
+
+
+async def _next(hass: HomeAssistant, result: Any, **user_input: Any) -> Any:
+    """Submit a step, then wait out any progress screen."""
+    result = await hass.config_entries.options.async_configure(result["flow_id"], user_input)
+    while result["type"] is FlowResultType.SHOW_PROGRESS:
+        await hass.async_block_till_done()
+        result = await hass.config_entries.options.async_configure(result["flow_id"])
+    if result["type"] is FlowResultType.CREATE_ENTRY:
+        await hass.async_block_till_done()  # the reload
+    return result
+
+
+async def test_local_menu(hass: HomeAssistant, local: MockConfigEntry) -> None:
+    assert (await _open(hass, local))["menu_options"] == [
+        "connection",
+        "climate",
+        "fan_park",
+        "network",
+        "cn105",
+        "remote_temp",
+        "credentials",
+    ]
+
+
+async def test_cloud_menu_has_no_local_steps(hass: HomeAssistant, load_entry: LoadEntry) -> None:
+    menu = (await _open(hass, await load_entry()))["menu_options"]
+    assert menu == ["connection", "climate", "fan_park", "remote_temp"]
+
+
+async def test_connection(hass: HomeAssistant, load_entry: LoadEntry) -> None:
+    entry = await load_entry()
+    result = await _open(hass, entry, "connection")
+    with pytest.raises(InvalidData):
+        await _next(
+            hass, result, poll_interval=1, socket_idle_disconnect=600, refresh_on_connect=True
+        )
+    await _next(hass, result, poll_interval=60, socket_idle_disconnect=300, refresh_on_connect=True)
+    assert entry.options["poll_interval"] == 60
+    assert entry.runtime_data.poll_interval.total_seconds() == 60  # reloaded with it
+
+
+async def test_temperature_step(hass: HomeAssistant, load_entry: LoadEntry) -> None:
+    entry = await load_entry()
+    await _next(hass, await _open(hass, entry, "climate"), target_temp_step="whole")
+    state = hass.states.get("climate.office")
+    assert state is not None and state.attributes["target_temp_step"] == 1
+
+
+# --- network ------------------------------------------------------------------------------
+
+
+async def test_bad_subnet_is_refused(hass: HomeAssistant, local: MockConfigEntry) -> None:
+    result = await _open(hass, local, "network")
+    result = await _next(hass, result, cidrs=["nonsense"], rescan=False)
+    assert result["errors"] == {"cidrs": "invalid_cidr"}
+
+
+async def test_pin_an_address(hass: HomeAssistant, local: MockConfigEntry) -> None:
+    result = await _next(hass, await _open(hass, local, "network"), unit=OFFICE, rescan=False)
+    assert result["description_placeholders"]["address"] == "192.0.2.10"
+    result = await _next(hass, result, address="nonsense")
+    assert result["errors"] == {"address": "invalid_ip"}
+    await _next(hass, result, address="192.0.2.50")
+    assert local.options["ip_overrides"] == {OFFICE: "192.0.2.50"}
+
+
+async def test_clear_a_pinned_address(hass: HomeAssistant, local: MockConfigEntry) -> None:
+    hass.config_entries.async_update_entry(local, options={"ip_overrides": {OFFICE: "192.0.2.50"}})
+    service = await async_load_service(hass, LOCAL)
+    await service.async_set_address(OFFICE, "192.0.2.50", pinned=True)
+    result = await _next(hass, await _open(hass, local, "network"), unit=OFFICE, rescan=False)
+    assert result["description_placeholders"]["address"] == "192.0.2.50"
+    await _next(hass, result)
+    assert local.options["ip_overrides"] == {}
+    unit = (await async_load_service(hass, LOCAL)).get(OFFICE)
+    assert unit is not None and not unit.address_pinned
+
+
+async def test_rescan_saves_the_address_found(hass: HomeAssistant, local: MockConfigEntry) -> None:
+    found = AsyncMock(return_value={OFFICE: "192.0.2.77"})
+    with patch(f"{PACKAGE}.config_flow.async_discover_addresses", found):
+        result = await _open(hass, local, "network")
+        result = await _next(hass, result, cidrs=["192.0.2.0/24"], rescan=True)
+    assert result["description_placeholders"] == {"found": "1", "total": "1"}
+    await _next(hass, result)
+    assert local.options["cidrs"] == ["192.0.2.0/24"]
+    unit = (await async_load_service(hass, LOCAL)).get(OFFICE)
+    assert unit is not None and unit.address == "192.0.2.77"
+
+
+async def test_cn105(hass: HomeAssistant, local: MockConfigEntry) -> None:
+    result = await _open(hass, local, "cn105")
+    await _next(hass, result, cn105_enabled=True, cn105_codes=["6", "3"], cn105_interval=120)
+    assert local.options["cn105_enabled"] is True
+    assert local.options["cn105_codes"] == [3, 6]
+    assert local.options["cn105_interval"] == 120
+
+
+# --- room sensor --------------------------------------------------------------------------
+
+STEERING = {
+    "trim": True,
+    "bias_tau": 20,
+    "trim_time": 120,
+    "max_trim": 3.6,
+    "min_write": 5,
+    "warmup": 10,
+    "steady_band": 1.8,
+}
+
+
+async def test_map_and_remove_a_room_sensor(hass: HomeAssistant, load_entry: LoadEntry) -> None:
+    """Form values are in minutes and the user's degrees; stored ones in seconds and Celsius."""
+    hass.config.units = US_CUSTOMARY_SYSTEM
+    entry = await load_entry()
+    result = await _next(hass, await _open(hass, entry, "remote_temp"), unit=OFFICE)
+    form = {"stale_auto": False, "stale_after": 10, "lost_after": 45, "steering": STEERING}
+    await _next(hass, result, entity_id="sensor.office", **form)
+    assert entry.options["remote_temp"] == {
+        OFFICE: {
+            "entity_id": "sensor.office",
+            "stale_after": 600,
+            "lost_after": 2700,
+            "trim": True,
+            "bias_tau": 1200,
+            "trim_time": 7200,
+            "max_trim": 2.0,
+            "min_write": 300,
+            "warmup": 600,
+            "steady_band": 1.0,
+        }
+    }
+    result = await _open(hass, entry, "remote_temp")
+    assert result["description_placeholders"]["mapped"] == f"{OFFICE_LABEL} = sensor.office"
+    await _next(hass, await _next(hass, result, unit=OFFICE), **form)
+    assert entry.options["remote_temp"] == {}
+
+
+async def test_local_room_sensor(hass: HomeAssistant, local: MockConfigEntry) -> None:
+    result = await _next(hass, await _open(hass, local, "remote_temp"), unit=OFFICE)
+    await _next(
+        hass,
+        result,
+        entity_id="sensor.office",
+        interval=30,
+        manage_source=False,
+        stale_auto=True,
+        stale_after=10,
+        lost_after=30,
+    )
+    assert local.options["remote_temp"][OFFICE] == {
+        "entity_id": "sensor.office",
+        "interval": 30,
+        "manage_source": False,
+        "lost_after": 1800,
+    }
+
+
+# --- smart control ------------------------------------------------------------------------
+
+FAN = {"smart_fan": True, "full_speed_at": 3.6, "fan_hysteresis": 0.45, "fan_hold": 120}
+AUTO_OFF = {
+    "enabled": False,
+    "off_margin": 0.9,
+    "restart_margin": 1.8,
+    "dwell": 3,
+    "idle_dwell": 1,
+    "min_on": 10,
+    "min_off": 5,
+}
+
+
+async def test_smart_control_defaults(hass: HomeAssistant, load_entry: LoadEntry) -> None:
+    entry = await load_entry()
+    result = await _open(hass, entry, "fan_park")
+    assert result["description_placeholders"]["enabled"] == "-"
+    await _next(hass, result, smart_fan=True, enabled=False)
+    assert entry.options["fan_park_defaults"] == {"smart_fan": True, "enabled": False}
+    assert set(entry.runtime_data.controllers) == {OFFICE, BEDROOM}
+
+
+async def test_tune_one_unit_then_return_to_defaults(
+    hass: HomeAssistant, load_entry: LoadEntry
+) -> None:
+    hass.config.units = US_CUSTOMARY_SYSTEM
+    entry = await load_entry()
+    result = await _open(hass, entry, "fan_park")
+    result = await _next(hass, result, smart_fan=False, enabled=False, unit=OFFICE)
+    await _next(hass, result, use_defaults=False, fan=FAN, auto_off=AUTO_OFF)
+    stored = entry.options["fan_park"][OFFICE]
+    assert (stored["full_speed_at"], stored["restart_margin"]) == (2.0, 1.0)
+    assert (stored["dwell"], stored["fan_hold"]) == (180, 120)
+    assert set(entry.runtime_data.controllers) == {OFFICE}
+
+    result = await _open(hass, entry, "fan_park")
+    assert result["description_placeholders"]["enabled"] == OFFICE_LABEL
+    result = await _next(hass, result, smart_fan=False, enabled=False, unit=OFFICE)
+    await _next(hass, result, use_defaults=True, fan=FAN, auto_off=AUTO_OFF)
+    assert entry.options["fan_park"] == {}
+
+
+# --- credentials --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("step", ["view_credentials", "export_kumo_cache"])
+async def test_export_shows_secrets_only_in_the_copy_field(
+    hass: HomeAssistant, local: MockConfigEntry, step: str
+) -> None:
+    result = await _next(hass, await _open(hass, local, "credentials", step))
+    assert result["step_id"] == "credentials_copy"
+    assert LOCAL_PASSWORD not in str(result["description_placeholders"])
+    (field,) = result["data_schema"].schema
+    assert LOCAL_PASSWORD in field.description["suggested_value"]
+    await _next(hass, result)
+    assert local.options == {}
+
+
+async def test_import_credentials(hass: HomeAssistant, local: MockConfigEntry) -> None:
+    result = await _open(hass, local, "credentials", "import_credentials")
+    result = await _next(hass, result, backup="not json")
+    assert result["errors"] == {"base": "invalid_backup"}
+    result = await _next(hass, result, backup="{}")
+    assert result["errors"] == {"base": "no_units"}
+    table = (
+        f'{{"{BEDROOM}": {{"serial": "{BEDROOM}", "password": "{LOCAL_PASSWORD}",'
+        f' "cryptoSerial": "{CRYPTO}"}}, "X": {{"serial": "X"}}}}'
+    )
+    result = await _next(hass, result, backup=table)
+    assert result["description_placeholders"]["added"] == BEDROOM
+    assert result["description_placeholders"]["rejected"] == "X: missing_password"
+    await _next(hass, result)
+    assert set((await async_load_service(hass, LOCAL)).all()) == {OFFICE, BEDROOM}
+
+
+async def test_cloud_refresh_needs_a_loaded_entry(
+    hass: HomeAssistant, local: MockConfigEntry
+) -> None:
+    hass.config_entries.async_update_entry(
+        local, data={**local.data, "username": "user@example.com", "refresh_token": "token"}
+    )
+    result = await _open(hass, local, "credentials", "refresh_from_cloud")
+    assert (result["type"], result["reason"]) == (FlowResultType.ABORT, "not_loaded")
