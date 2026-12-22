@@ -3,9 +3,13 @@
 import base64
 import json
 import time
-from typing import Any
+from collections.abc import AsyncIterator, Mapping, Sequence
+from contextlib import asynccontextmanager
+from typing import Any, ClassVar
 
 import httpx
+
+from custom_components.ha_kumo_ws.pykumo2.credentials.models import Secret, UnitCredentials
 
 USER, PASSWORD = "user@example.com", "pw"
 SITE = "site-1234"
@@ -38,6 +42,7 @@ class FakeKumo:
         }
         self.issued: list[str] = []  # refresh tokens, oldest first
         self.commands: list[dict[str, Any]] = []
+        self.models: dict[str, str] = {}
         self.down = False
         self.command_status = 200
 
@@ -62,8 +67,59 @@ class FakeKumo:
         if path == "/v3/devices/send-command":
             self.commands.append(json.loads(request.content))
             return httpx.Response(self.command_status, json={})
-        return httpx.Response(200, json={})
+        model = self.models.get(path.removeprefix("/v3/devices/"))
+        return httpx.Response(200, json={"modelNumber": model} if model else {})
 
     def _tokens(self) -> dict[str, str]:
         self.issued.append(jwt())
         return {"access": jwt(1200), "refresh": self.issued[-1]}
+
+
+def credentials(serial: str, address: str = "192.0.2.10") -> UnitCredentials:
+    return UnitCredentials(serial, Secret(LOCAL_PASSWORD), Secret(CRYPTO), address=address)
+
+
+class FakeAdapter:
+    """Stands in for LocalUnitClient: one Wi-Fi adapter that applies what it is sent."""
+
+    DEFAULTS: ClassVar[dict[str, Any]] = {
+        "mode": "heat",
+        "roomTemp": 20,
+        "spHeat": 21,
+        "spCool": 25,
+        "fanSpeed": "auto",
+        "tempSource": "returnair",
+    }
+
+    def __init__(self, address: str, creds: UnitCredentials) -> None:
+        self.address = address
+        self.sent: list[dict[str, Any]] = []
+        self.status = dict(self.DEFAULTS)
+
+    def set_address(self, address: str) -> None:
+        self.address = address
+
+    def set_credentials(self, creds: UnitCredentials) -> None:
+        """Any credentials work."""
+
+    @asynccontextmanager
+    async def cycle(self) -> AsyncIterator[None]:
+        yield
+
+    async def request(self, body: bytes) -> dict[str, Any]:
+        return {"r": {"indoorUnit": {"status": dict(self.status)}}}
+
+    async def send(self, body: bytes) -> dict[str, Any]:
+        values: Mapping[str, Any] = json.loads(body)["c"]["indoorUnit"]["status"]
+        self.sent.append(dict(values))
+        self.status.update(values)
+        return {"r": {}}
+
+    async def retrieve(self, path: Sequence[str], *_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        node: Any = dict(self.status) if tuple(path) == ("indoorUnit", "status") else {}
+        for key in reversed(path):
+            node = {key: node}
+        return {"r": node}
+
+    async def aclose(self) -> None:
+        """Nothing to close."""
