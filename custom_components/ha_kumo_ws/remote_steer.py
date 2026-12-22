@@ -4,16 +4,15 @@ import asyncio
 import logging
 import math
 from collections import deque
-from collections.abc import Callable, Coroutine, Mapping
+from collections.abc import Coroutine, Mapping
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any, Self
 
 from homeassistant.components.climate.const import HVACAction
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
-from homeassistant.helpers.event import async_track_state_change_event, async_track_time_interval
 from homeassistant.helpers.storage import Store
 
 from .action import unit_action
@@ -29,6 +28,7 @@ from .const import (
     DOMAIN,
     RS_LIMITS,
 )
+from .controller import UnitController
 from .coordinator import KumoDeviceCoordinator
 from .pykumo2.domain.capabilities import Capabilities
 from .pykumo2.domain.commands import Batch, Command, SetSetpoints, round_half
@@ -394,8 +394,10 @@ async def async_restore_targets(coordinator: KumoDeviceCoordinator, records: Ste
     await records.async_clear_written(serial)
 
 
-class SetpointSteerer:
+class SetpointSteerer(UnitController):
     """Writes target + bias + trim to one cloud unit so the mapped sensor reaches the target."""
+
+    _task_label = "steer"
 
     def __init__(
         self,
@@ -409,24 +411,15 @@ class SetpointSteerer:
         stale_after: float | None,
         lost_after: float,
     ) -> None:
-        self._hass = hass
-        self._entry = entry
-        self._coordinator = coordinator
+        super().__init__(hass, entry, coordinator)
         self._records = records
-        self._serial = coordinator.serial
-        self._clock = coordinator.hub.clock
         self.entity_id = entity_id
         self.options = options
         self._auto_stale = stale_after is None
         self._stale_after = default_stale_after(stale_after)
         self._lost_after = float(lost_after)
         self._record = records.record(self._serial)
-        self._tasks: set[asyncio.Task[None]] = set()
-        self._unsubs: list[Callable[[], None]] = []
-        self._busy = 0
         self._epoch = 0
-        self._stopping = False
-        self._stopped = False
         now = self._clock.now()
         state = coordinator.data
         self._power = state.power
@@ -479,39 +472,20 @@ class SetpointSteerer:
 
     @callback
     def async_start(self) -> None:
-        self._unsubs.append(self._coordinator.async_add_listener(self._evaluate))
-        self._unsubs.append(
-            async_track_time_interval(
-                self._hass, self._on_tick, timedelta(seconds=EVAL_S), cancel_on_shutdown=True
-            )
-        )
-        self._unsubs.append(
-            async_track_state_change_event(self._hass, [self.entity_id], self._on_sensor)
-        )
+        self._on_coordinator(self._evaluate)
+        self._on_interval(EVAL_S, self._on_tick)
+        self._on_entity(self.entity_id, self._on_sensor)
         if self._auto_stale:
-            self._unsubs.append(
-                async_track_time_interval(
-                    self._hass,
-                    self._on_derive,
-                    timedelta(seconds=DERIVE_INTERVAL_S),
-                    cancel_on_shutdown=True,
-                )
-            )
+            self._on_interval(DERIVE_INTERVAL_S, self._on_derive)
             self._spawn(self._async_derive_stale_after(), "derive")
         self._evaluate()
 
     async def async_stop(self) -> None:
         """Cancel timers and pending work, then write the targets back."""
-        if self._stopped:
+        if self._stopping:
             return
-        self._stopping = self._stopped = True
         self._epoch += 1
-        while self._unsubs:
-            self._unsubs.pop()()
-        tasks = list(self._tasks)
-        for task in tasks:
-            task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
+        await super().async_stop()
         await self._async_restore()
         await self._records.async_save()
         async_clear_unit_issue(self._hass, ISSUE_REMOTE_TEMP_LOST, self._serial)
@@ -543,17 +517,15 @@ class SetpointSteerer:
             self._mark_written(sent)
             return setpoints if command is None else Batch((command, setpoints))
 
-        self._busy += 1
-        try:
-            await self._coordinator.async_execute(
-                build, coalesce="set_temperature" if command is None else None
-            )
-        except HomeAssistantError:
-            self._record.written.update(previous)
-            self._force = True
-            raise
-        finally:
-            self._busy -= 1
+        with self._hold():
+            try:
+                await self._coordinator.async_execute(
+                    build, coalesce="set_temperature" if command is None else None
+                )
+            except HomeAssistantError:
+                self._record.written.update(previous)
+                self._force = True
+                raise
         await self._async_wrote(sent)
         self._coordinator.async_update_listeners()
 
@@ -577,18 +549,13 @@ class SetpointSteerer:
         }
 
     def _spawn(self, coro: Coroutine[Any, Any, None], what: str) -> None:
-        self._busy += 1
-        task = self._entry.async_create_background_task(
-            self._hass, self._run(coro), f"{DOMAIN} {self._serial} steer {what}"
-        )
-        self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
+        """Every task holds off new work until it is done."""
 
-    async def _run(self, coro: Coroutine[Any, Any, None]) -> None:
-        try:
-            await coro
-        finally:
-            self._busy -= 1
+        async def held() -> None:
+            with self._hold():
+                await coro
+
+        super()._spawn(held(), what)
 
     @callback
     def _on_tick(self, _now: datetime) -> None:
