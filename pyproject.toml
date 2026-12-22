@@ -13,7 +13,8 @@ dev = [
     "pytest",
     "pytest-asyncio",
     "pytest-cov",
-    "homeassistant==2026.12.3",
+    # Pins the matching homeassistant release.
+    "pytest-homeassistant[bluetooth]==2026.12.3",
     "aioresponses",
     "freezegun",
     "ruff",

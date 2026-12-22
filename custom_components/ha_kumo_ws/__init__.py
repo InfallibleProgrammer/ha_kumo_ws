@@ -3,11 +3,12 @@
 import logging
 from typing import Any
 
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME, Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
 from .const import (
@@ -103,6 +104,21 @@ async def async_unload_entry(hass: HomeAssistant, entry: KumoConfigEntry) -> boo
     if unloaded:
         await entry.runtime_data.async_stop()
     return unloaded
+
+
+async def async_remove_config_entry_device(
+    hass: HomeAssistant, entry: KumoConfigEntry, device: dr.DeviceEntry
+) -> bool:
+    """Allow deleting a unit that is no longer in the Kumo account."""
+    if entry.state is not ConfigEntryState.LOADED:
+        return False
+    hub = entry.runtime_data
+    serials = {value for domain, value in device.identifiers if domain == DOMAIN}
+    if f"{entry.entry_id}_hub" in serials or not all(map(hub.can_remove_unit, serials)):
+        return False
+    for serial in serials:
+        await hub.async_remove_unit(serial)
+    return True
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:

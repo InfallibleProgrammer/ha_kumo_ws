@@ -284,6 +284,7 @@ async def test_adapter_passwords_are_collected_with_partial_results() -> None:
     assert {k: v.reveal() for k, v in found.items()} == {"S1": "adapter-pw"}
     assert ("force_adapter_request", ("S2", "adapterStatus")) in rig.server.client.emitted
     assert rig.socket.leased == frozenset()
+    await rig.socket.async_close()
 
 
 async def test_close_drops_everything() -> None:

@@ -344,6 +344,17 @@ async def test_meta_and_exports() -> None:
     assert list(service.all()) == ["S1"]
 
 
+async def test_remove_forgets_one_unit() -> None:
+    _clock, repo, service = await _service(_unit("S1"), _unit("S2"))
+    await service.async_set_meta("S1", name="Office")
+    await service.async_remove("S1")
+    await service.async_remove("S9")  # unknown serials are ignored
+    assert list(service.all()) == ["S2"]
+    stored = await repo.async_load()
+    assert list(stored.units) == ["S2"]
+    assert "S1" not in stored.meta
+
+
 async def test_import_reports_per_unit_errors() -> None:
     _clock, _repo, service = await _service()
     bad = await service.async_import("{oops")

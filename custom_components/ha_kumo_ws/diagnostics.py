@@ -30,6 +30,8 @@ TO_REDACT = {
     "uuid",
     "ip_overrides",
     "fan_park",
+    "remote_temp",
+    "site_ids",
     "title",
 }
 
@@ -95,7 +97,6 @@ async def async_get_config_entry_diagnostics(
         },
         "devices": devices,
         "cloud": {
-            "calls_last_hour": hub.ledger.counts_last_hour(),
             "total_calls": hub.ledger.total,
             "rate_limit": hub.ledger.limit,
             "rate_limit_remaining": hub.ledger.remaining,
@@ -103,5 +104,7 @@ async def async_get_config_entry_diagnostics(
             "leased_devices": len(hub.leases.leased) if hub.leases is not None else 0,
         },
     }
-    redacted: dict[str, Any] = redact(data)
-    return async_redact_data(redacted, TO_REDACT)
+    redacted: dict[str, Any] = async_redact_data(redact(data), TO_REDACT)
+    # Counts per call type, added last: the "refresh" type shares its name with the token.
+    redacted["cloud"]["calls_last_hour"] = hub.ledger.counts_last_hour()
+    return redacted

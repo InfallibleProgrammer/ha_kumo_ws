@@ -128,6 +128,8 @@ class KumoHub:
         self.local_capable = self.method is not SetupMethod.CLOUD_WS
         self.policy = RoutingPolicy.for_setup(self.method, self._mode(), has_cloud=self.has_cloud)
         self.devices: dict[str, KumoDevice] = {}
+        # Every serial in the latest cloud listing; None until one succeeds.
+        self._listed: frozenset[str] | None = None
         self.links: dict[str, DeviceLink] = {}
         self.coordinators: dict[str, KumoDeviceCoordinator] = {}
         self.cn105_pollers: dict[str, Cn105Poller] = {}
@@ -580,6 +582,7 @@ class KumoHub:
         assert self.rest is not None and self.codec is not None
         result: _Inventory = {}
         records: list[ZoneRecord] = await CloudInventory(self.rest, self._site_ids).async_zones()
+        self._listed = frozenset(record.serial for record in records if record.serial)
         for record in records:
             decoded = self.codec.decode_zone(record.zone)
             if decoded is None:
@@ -666,6 +669,39 @@ class KumoHub:
         if self._unit_services_started:
             self._start_unit_services(device.serial)
         async_dispatcher_send(self.hass, new_device_signal(self.entry.entry_id), device.serial)
+
+    def can_remove_unit(self, serial: str) -> bool:
+        """The latest cloud listing no longer has this unit, and it doesn't answer locally."""
+        if self._listed is None or serial in self._listed:
+            return False
+        coordinator = self.coordinators.get(serial)
+        return coordinator is None or not coordinator.link_is_local
+
+    async def async_remove_unit(self, serial: str) -> None:
+        """Stop a removed unit and forget what is stored for it."""
+        # Closed first, so the stops below can't send restores to a unit that is gone.
+        if (coordinator := self.coordinators.pop(serial, None)) is not None:
+            await coordinator.async_shutdown()
+        await self.steer_records.async_clear_written(serial)
+        if (controller := self.controllers.pop(serial, None)) is not None:
+            await controller.async_stop()
+        if (steerer := self.steerers.pop(serial, None)) is not None:
+            await steerer.async_stop()
+        if (poller := self.cn105_pollers.pop(serial, None)) is not None:
+            await poller.async_stop()
+        if (feeder := self.feeders.pop(serial, None)) is not None:
+            await feeder.async_stop()
+        if (link := self.links.pop(serial, None)) is not None:
+            await link.async_close()
+        self.devices.pop(serial, None)
+        self._known.pop(serial, None)
+        self.park_records.pop(serial)
+        await self.source_records.async_pop(serial)
+        await self.steer_records.async_pop(serial)
+        if self.local is not None:
+            self.local.remove_unit(serial)
+        if self.credentials is not None:
+            await self.credentials.async_remove(serial)
 
     @callback
     def _on_inventory_tick(self, _now: datetime) -> None:

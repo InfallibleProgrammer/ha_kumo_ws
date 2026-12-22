@@ -91,6 +91,14 @@ class CredentialService:
         self._data.meta.setdefault(serial, {}).update(values)
         await self._repo.async_save(self._data)
 
+    async def async_remove(self, serial: str) -> None:
+        """Forget a unit: its credentials and metadata."""
+        async with self._lock:
+            unit = self._data.units.pop(serial, None)
+            meta = self._data.meta.pop(serial, None)
+            if unit is not None or meta is not None:
+                await self._repo.async_save(self._data)
+
     def add_listener(self, cb: Callable[[set[str]], None]) -> Callable[[], None]:
         """Register a callback for changed serials. Returns an unsubscribe function."""
         self._listeners.append(cb)

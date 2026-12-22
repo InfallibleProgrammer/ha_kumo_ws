@@ -34,7 +34,8 @@ jobs:
           CHANNEL: ${{ matrix.channel }}
         run: |
           if [ "$CHANNEL" = beta ]; then pre="--prerelease=allow"; else pre=""; fi
-          uv pip install --upgrade $pre homeassistant
+          # This package pins the matching homeassistant version.
+          uv pip install --upgrade $pre 'pytest-homeassistant[bluetooth]'
           version=$(.venv/bin/python -c "from homeassistant.const import __version__; print(__version__)")
           echo "Home Assistant $version ($CHANNEL)" >> "$GITHUB_STEP_SUMMARY"
       # .venv/bin directly: `uv run` would sync back to the locked version.

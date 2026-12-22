@@ -14,14 +14,13 @@ from homeassistant.components.climate.const import (
 from homeassistant.const import ATTR_TEMPERATURE, PRECISION_WHOLE, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ServiceValidationError
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .action import unit_action
 from .cn105_task import fresh_telemetry
-from .const import CONF_TARGET_TEMP_STEP, DOMAIN, new_device_signal
+from .const import CONF_TARGET_TEMP_STEP, DOMAIN
 from .coordinator import KumoDeviceCoordinator
-from .entity import KumoEntity
+from .entity import KumoEntity, async_setup_units
 from .hub import KumoConfigEntry
 from .pykumo2.domain.capabilities import SetpointRange
 from .pykumo2.domain.commands import (
@@ -57,14 +56,7 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Add one climate entity per unit, and for units found later."""
-    hub = entry.runtime_data
-    async_add_entities(KumoClimate(c) for c in hub.coordinators.values())
-
-    @callback
-    def _add(serial: str) -> None:
-        async_add_entities([KumoClimate(hub.coordinators[serial])])
-
-    entry.async_on_unload(async_dispatcher_connect(hass, new_device_signal(entry.entry_id), _add))
+    async_setup_units(hass, entry, async_add_entities, lambda c: [KumoClimate(c)])
 
 
 def _invalid(key: str, **placeholders: str) -> ServiceValidationError:
