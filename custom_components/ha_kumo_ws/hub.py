@@ -707,7 +707,6 @@ class KumoHub:
                     registry.async_update_device(entry.id, name=known.name, model=known.model)
 
     @callback
-    @callback
     def _store_refresh_token(self, token: str) -> None:
         """Keep Kumo's newest refresh token in the entry, in place of the password.
 
@@ -721,6 +720,7 @@ class KumoHub:
         data[CONF_REFRESH_TOKEN] = token
         self.hass.config_entries.async_update_entry(self.entry, data=data)
 
+    @callback
     def async_check_cloud_auth(self, serial: str) -> None:
         """Called on each poll: a rejected login needs reauth only if this unit needs the cloud."""
         if self._stopping or self.tokens is None or not self.tokens.auth_failed:
