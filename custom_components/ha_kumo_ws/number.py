@@ -4,13 +4,11 @@ from collections.abc import Callable
 
 from homeassistant.components.number import NumberDeviceClass, NumberEntity, NumberMode
 from homeassistant.const import EntityCategory, UnitOfTemperature
-from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import new_device_signal
 from .coordinator import KumoDeviceCoordinator
-from .entity import KumoEntity
+from .entity import KumoEntity, async_setup_units
 from .hub import KumoConfigEntry
 from .pykumo2.domain.commands import (
     OFFSET_MAX_C,
@@ -31,16 +29,9 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Add the offset entity where a transport can write it."""
-    hub = entry.runtime_data
-    if not hub.supports_room_temp_offset:
+    if not entry.runtime_data.supports_room_temp_offset:
         return
-    async_add_entities(KumoRoomTempOffset(c) for c in hub.coordinators.values())
-
-    @callback
-    def _add(serial: str) -> None:
-        async_add_entities([KumoRoomTempOffset(hub.coordinators[serial])])
-
-    entry.async_on_unload(async_dispatcher_connect(hass, new_device_signal(entry.entry_id), _add))
+    async_setup_units(hass, entry, async_add_entities, lambda c: [KumoRoomTempOffset(c)])
 
 
 def offset_command(value: float) -> Callable[[DeviceState], Command]:

@@ -95,7 +95,7 @@ Wireless temperature sensors paired to a unit in the Mitsubishi app (PAC-USWHS00
 | Local connection | local credentials | Diagnostic. |
 | Outdoor temperature, Compressor, Compressor frequency, Compressor runtime, Sub mode, Fan stage, Return air temperature | local credentials with CN105 telemetry on | Experimental; see [Configuration options](#configuration-options). |
 
-The integration also provides **diagnostics** (Settings → Devices & services → the integration → ⋮ → Download diagnostics), with credentials, serial numbers, addresses and names redacted.
+The integration also provides **diagnostics** (Settings → Devices & services → the integration → ⋮ → Download diagnostics), with credentials, serial numbers, site IDs, addresses and names redacted.
 
 ## How data updates
 
@@ -199,6 +199,7 @@ The Compressor sensor needs CN105 code 0x06. The 0x03 runtime counter is still e
 
 - **Repair notices.** Home Assistant raises a repair when the cloud login is rejected (sign in again from the notice), when local credentials stop working (refresh or re-import them), or when a mapped remote temperature sensor is lost.
 - **A unit stops updating.** Check the **Kumo Cloud connection** and **Indoor unit communication** sensors, and the unit in the Mitsubishi app. If the app can't reach it either, the adapter or the unit needs attention (often a power cycle of the unit's breaker).
+- **A unit you removed is still listed.** Once it's gone from your Mitsubishi Comfort account, reload the integration (or wait for the daily refresh), then open the unit's device page and choose **Delete** from the ⋮ menu. Units still in the account can't be deleted, and neither can units that still answer on your network. Entries that only use local credentials have no account to check against, so their units can't be deleted this way.
 - **Debug logs.** On the integration's page, choose **Enable debug logging**, reproduce the problem, then **Disable debug logging** to download the log. Logs never contain your password or tokens, but they do contain unit serial numbers, so check before posting them.
 - **Diagnostics.** Download diagnostics from the integration's ⋮ menu; sensitive values are redacted.
 - **Report problems** with this fork's changes in [this repository's issues](https://github.com/InfallibleProgrammer/ha_kumo_ws/issues), and anything else [upstream](https://github.com/EnumC/ha_kumo_ws/issues).
