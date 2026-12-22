@@ -56,13 +56,20 @@ async def test_listed_unit_and_hub_cannot_be_deleted(
 
 
 async def test_unit_that_left_the_account_can_be_deleted(
-    hass: HomeAssistant, entry: MockConfigEntry, kumo: FakeKumo, hass_ws_client: Any
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    kumo: FakeKumo,
+    hass_ws_client: Any,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     hub = entry.runtime_data
     assert BEDROOM in hub.services.steerers and BEDROOM in hub.services.controllers
     del kumo.units[BEDROOM]
     await hub.async_refresh_inventory()
     kumo.commands.clear()
+    # Steering has moved the setpoint, which stopping would normally undo.
+    record = hub.services.steer_records.record(BEDROOM)
+    record.targets["heat"], record.written["heat"] = 19.0, 21.0
 
     assert await _delete(hass, hass_ws_client, _device(hass, entry, BEDROOM))
 
@@ -80,6 +87,7 @@ async def test_unit_that_left_the_account_can_be_deleted(
         assert BEDROOM not in owned
     assert services.steer_records.get(BEDROOM) is None
     assert kumo.commands == []  # nothing is sent to a unit that is gone
+    assert "Could not restore" not in caplog.text
 
     # The other unit keeps running.
     assert OFFICE in hub.coordinators
