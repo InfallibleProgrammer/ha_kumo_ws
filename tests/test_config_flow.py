@@ -19,7 +19,7 @@ from custom_components.ha_kumo_ws.pykumo2.credentials.provider import FetchResul
 from custom_components.ha_kumo_ws.pykumo2.errors import CloudError
 from custom_components.ha_kumo_ws.storage import async_load_service, async_save_units, storage_key
 
-from .conftest import PACKAGE, LoadEntry
+from .conftest import PACKAGE, LoadEntry, suggested
 from .kumo import (
     BEDROOM,
     CRYPTO,
@@ -157,6 +157,16 @@ async def test_unexpected_login_error(hass: HomeAssistant, kumo: FakeKumo) -> No
 async def test_account_can_only_be_added_once(hass: HomeAssistant, load_entry: LoadEntry) -> None:
     await load_entry()
     result = await _next(hass, await _start(hass, "cloud_ws"), **LOGIN)
+    assert (result["type"], result["reason"]) == (FlowResultType.ABORT, "already_configured")
+
+
+async def test_account_in_other_capitals_is_the_same_account(
+    hass: HomeAssistant, load_entry: LoadEntry
+) -> None:
+    await load_entry()
+    result = await _next(
+        hass, await _start(hass, "cloud_ws"), username=USER.upper(), password=PASSWORD
+    )
     assert (result["type"], result["reason"]) == (FlowResultType.ABORT, "already_configured")
 
 
@@ -301,6 +311,7 @@ async def test_reconfigure_adds_a_cloud_login(
     hass: HomeAssistant, kumo: FakeKumo, no_setup: AsyncMock
 ) -> None:
     entry = _entry(hass, "local_backup")
+    hass.config_entries.async_update_entry(entry, unique_id="local:test")
     result = await entry.start_reconfigure_flow(hass)
     assert result["step_id"] == "reconfigure_login"
     result = await _next(hass, result, username=USER, password="wrong")
@@ -311,6 +322,16 @@ async def test_reconfigure_adds_a_cloud_login(
     assert entry.data["username"] == USER
     assert entry.data["refresh_token"] == kumo.issued[-1]
     assert "password" not in entry.data
+
+
+async def test_reconfigure_accepts_the_account_in_other_capitals(
+    hass: HomeAssistant, kumo: FakeKumo, no_setup: AsyncMock
+) -> None:
+    entry = _entry(hass, "cloud_fetch", username=USER, refresh_token=jwt())
+    result = await entry.start_reconfigure_flow(hass)
+    result = await _next(hass, result, username=USER.upper(), password=PASSWORD)
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.unique_id == USER  # the stored credentials are filed under it
 
 
 async def test_reconfigure_refuses_another_account(
@@ -458,3 +479,16 @@ async def test_cn105_is_not_offered_without_usable_credentials(
     fetched.return_value = FetchResult(units=[broken])
     result = await _next(hass, await _fetch(hass))
     assert result["step_id"] == "remote_sensors"
+
+
+async def test_setup_keeps_what_was_typed_after_an_error(
+    hass: HomeAssistant, discovered: AsyncMock
+) -> None:
+    typed = {"backup": _backup(OFFICE, BEDROOM), "cidrs": ["nonsense"]}
+    result = await _next(hass, await _start(hass, "import_backup"), **typed)
+    assert result["errors"] == {"cidrs": "invalid_cidr"}
+    assert suggested(result) == typed
+    result = await _next(hass, result, backup=typed["backup"])
+    result = await _next(hass, result, **{BEDROOM: "192.0.2.5O"})  # and the office cleared
+    assert result["errors"] == {BEDROOM: "invalid_ip"}
+    assert suggested(result) == {BEDROOM: "192.0.2.5O", OFFICE: None}

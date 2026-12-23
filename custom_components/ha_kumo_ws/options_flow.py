@@ -206,9 +206,10 @@ class KumoOptionsFlow(OptionsFlowWithReload):
             schema[probatio.Required(CONF_CONNECTION_MODE)] = SelectSelector(
                 SelectSelectorConfig(options=modes, translation_key="connection_mode")
             )
-        schema[probatio.Required(CONF_POLL_INTERVAL)] = probatio.All(
-            _seconds(MIN_POLL_INTERVAL, MAX_POLL_INTERVAL), probatio.Coerce(int)
-        )
+        if self._local_capable:  # the cloud pushes changes; only local units are polled
+            schema[probatio.Required(CONF_POLL_INTERVAL)] = probatio.All(
+                _seconds(MIN_POLL_INTERVAL, MAX_POLL_INTERVAL), probatio.Coerce(int)
+            )
         if self._has_cloud:
             schema[probatio.Required(CONF_SOCKET_IDLE_DISCONNECT)] = probatio.All(
                 _seconds(60, 3600), probatio.Coerce(int)
@@ -246,7 +247,7 @@ class KumoOptionsFlow(OptionsFlowWithReload):
         return self.async_show_form(
             step_id="network",
             data_schema=self.add_suggested_values_to_schema(
-                probatio.Schema(schema), {CONF_CIDRS: current[CONF_CIDRS]}
+                probatio.Schema(schema), user_input or {CONF_CIDRS: current[CONF_CIDRS]}
             ),
             errors=errors,
             description_placeholders={"pins": summarize(pins)},
@@ -272,16 +273,11 @@ class KumoOptionsFlow(OptionsFlowWithReload):
                 return await self._async_network_done()
         service = await self._async_credentials()
         unit = service.get(self._serial)
-        schema = probatio.Schema(
-            {
-                probatio.Optional(
-                    CONF_ADDRESS, description={"suggested_value": overrides.get(self._serial)}
-                ): str
-            }
-        )
+        schema = probatio.Schema({probatio.Optional(CONF_ADDRESS): str})
+        suggested = user_input or {CONF_ADDRESS: overrides.get(self._serial)}
         return self.async_show_form(
             step_id="network_pin",
-            data_schema=schema,
+            data_schema=self.add_suggested_values_to_schema(schema, suggested),
             errors=errors,
             description_placeholders={
                 "unit": (unit.label if unit else "") or self._serial,
@@ -620,9 +616,10 @@ class KumoOptionsFlow(OptionsFlowWithReload):
                 }
                 return await self.async_step_import_result()
             errors["base"] = "invalid_backup" if "import" in report.rejected else "no_units"
+        schema = probatio.Schema({probatio.Required(CONF_BACKUP): MULTILINE})
         return self.async_show_form(
             step_id="import_credentials",
-            data_schema=probatio.Schema({probatio.Required(CONF_BACKUP): MULTILINE}),
+            data_schema=self.add_suggested_values_to_schema(schema, user_input),
             errors=errors,
         )
 

@@ -85,3 +85,11 @@ async def load_entry(hass: HomeAssistant, kumo: FakeKumo) -> AsyncIterator[LoadE
     for entry in entries:
         if entry.state is ConfigEntryState.LOADED:
             await hass.config_entries.async_unload(entry.entry_id)
+
+
+def suggested(result: Any) -> dict[str, Any]:
+    """What a form's fields are filled in with."""
+    return {
+        str(marker): (marker.description or {}).get("suggested_value")
+        for marker in result["data_schema"].schema
+    }

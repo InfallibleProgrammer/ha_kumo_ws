@@ -109,7 +109,7 @@ Open **Settings → Devices & services → Mitsubishi Comfort (WS) → Configure
 
 | Section | What it covers |
 |---|---|
-| Connection | Connection mode (auto: local first, cloud as fallback), local poll interval, cloud socket idle disconnect, and whether to refresh state when the socket reconnects. |
+| Connection | Connection mode (auto: local first, cloud as fallback), local poll interval (only with a local connection), cloud socket idle disconnect, and whether to refresh state when the socket reconnects. |
 | Climate | Target temperature step. |
 | Smart control | Dynamic fan control and automatic off, per unit. See [Smart control](#smart-control). |
 | Network | Pin unit IP addresses, or rescan the network for adapters (local credentials). |
