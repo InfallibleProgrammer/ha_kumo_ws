@@ -2,7 +2,6 @@
 
 import asyncio
 import dataclasses
-import itertools
 import logging
 import math
 from collections.abc import Awaitable, Callable, Mapping
@@ -12,11 +11,12 @@ from typing import TYPE_CHECKING, Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CALLBACK_TYPE, HassJob, HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
+from .command_queue import CommandBuilder, CommandQueue, command_error
 from .const import (
     CLOUD_BACKSTOP_TICK_S,
     DOMAIN,
@@ -31,19 +31,16 @@ from .pykumo2.domain.commands import (
     Command,
     InjectRoomTemp,
     RebootAdapter,
-    SetSetpoints,
     optimistic_values,
 )
 from .pykumo2.domain.enums import LinkState
 from .pykumo2.domain.holds import HoldTable
 from .pykumo2.domain.state import DeviceState, StatePatch, apply_patch
 from .pykumo2.errors import (
-    AuthenticationError,
     CredentialsMissingError,
     KumoError,
-    RateLimitedError,
 )
-from .pykumo2.routing.policy import FALLBACK_STATES, NoRouteError
+from .pykumo2.routing.policy import FALLBACK_STATES
 from .pykumo2.routing.router import DeviceLink
 from .pykumo2.transport import Node, TransportKind
 
@@ -58,8 +55,6 @@ PROFILE_NODE_S = 86400.0
 CLOUD_META_KEYS = frozenset(
     {"name", "model_number", "connected", "error_code", "idu_comm_error", "link_state"}
 )
-
-type CommandBuilder = Callable[[DeviceState], Command]
 
 
 @dataclass(slots=True)
@@ -117,7 +112,7 @@ class NodeScheduler:
 class KumoDeviceCoordinator(DataUpdateCoordinator[DeviceState]):
     """State of one unit; commands run one at a time in call order."""
 
-    # Lock covers build/hold/execute; reads started before a write never revert it
+    # The command lock covers build/hold/execute; reads started before a write never revert it
     # (HoldTable generations); failures roll back only owned keys; exclusive jobs run alone.
 
     data: DeviceState
@@ -150,16 +145,8 @@ class KumoDeviceCoordinator(DataUpdateCoordinator[DeviceState]):
         self._clock = hub.clock
         self._poll_interval = poll_interval
         self._scheduler = NodeScheduler(hub.clock, has_mhk2=device.has_mhk2)
-        self._command_lock = asyncio.Lock()
+        self._commands = CommandQueue(hass, entry, self.serial, self._async_execute_locked)
         self._poll_lock = asyncio.Lock()
-        self._tickets = itertools.count(1)
-        self._segment = 0
-        self._coalesce_key: str | None = None
-        self._queued: dict[int, tuple[int, str | None, Command | CommandBuilder]] = {}
-        self._command_tasks: set[asyncio.Task[HomeAssistantError | None]] = set()
-        self._results: dict[int, asyncio.Future[HomeAssistantError | None]] = {}
-        self._started: dict[int, asyncio.Event] = {}
-        self._waiting: set[int] = set()
         self._unsub_hold: CALLBACK_TYPE | None = None
         self._closing = False
         self._caps_version = 0
@@ -279,7 +266,7 @@ class KumoDeviceCoordinator(DataUpdateCoordinator[DeviceState]):
 
     async def async_run_exclusive[T](self, job: Callable[[], Awaitable[T]]) -> T | None:
         """Run job with no command or poll in flight on this unit; None once closing."""
-        async with self._command_lock, self._poll_lock:
+        async with self._commands.lock, self._poll_lock:
             if self._closing:
                 return None
             return await job()
@@ -287,112 +274,8 @@ class KumoDeviceCoordinator(DataUpdateCoordinator[DeviceState]):
     async def async_execute(
         self, command: Command | CommandBuilder, *, coalesce: str | None = None
     ) -> None:
-        """Run a command in call order."""
-        # Same-key queued calls coalesce; other calls are barriers; delivery is shielded.
-        if self._closing:
-            raise _command_error(KumoError())
-        if not callable(command) and not isinstance(command, SetSetpoints):
-            coalesce = None
-        ticket = next(self._tickets)
-        if coalesce is None or coalesce != self._coalesce_key:
-            self._segment += 1
-        self._coalesce_key = coalesce
-        self._queued[ticket] = (self._segment, coalesce, command)
-        started = asyncio.Event()
-        self._started[ticket] = started
-        self._results[ticket] = asyncio.get_running_loop().create_future()
-        self._waiting.add(ticket)
-        task = self.config_entry.async_create_background_task(
-            self.hass,
-            self._async_run_ticket(ticket, started),
-            f"{DOMAIN} {self.serial} command",
-        )
-        self._command_tasks.add(task)
-        task.add_done_callback(self._command_tasks.discard)
-        try:
-            error = await asyncio.shield(task)
-            if error is not None:
-                raise error
-        except asyncio.CancelledError:
-            self._waiting.discard(ticket)
-            if not started.is_set():
-                self._queued.pop(ticket, None)
-                task.cancel()
-                self._results.pop(ticket, None)
-                self._started.pop(ticket, None)
-            raise
-
-    async def _async_run_ticket(
-        self, ticket: int, started: asyncio.Event
-    ) -> HomeAssistantError | None:
-        async with self._command_lock:
-            item = self._queued.get(ticket)
-            if item is None:
-                result = self._results.pop(ticket)
-                self._started.pop(ticket, None)
-                return result.result() if result.done() else None
-            if self._closing:
-                self._waiting.discard(ticket)
-                self._queued.pop(ticket)
-                self._results.pop(ticket)
-                self._started.pop(ticket, None)
-                return _command_error(KumoError())
-            segment, key, command = item
-            compatible = [
-                t
-                for t, (seg, k, _) in self._queued.items()
-                if key is not None and seg == segment and k == key
-            ]
-            if compatible:
-                commands = [self._queued[t][2] for t in compatible]
-                for t in compatible:
-                    self._queued.pop(t)
-
-                def build(state: DeviceState) -> Command:
-                    merged: Command | None = None
-                    for candidate in commands:
-                        raw = candidate(state) if callable(candidate) else candidate
-                        if isinstance(raw, SetSetpoints) and isinstance(merged, SetSetpoints):
-                            raw = SetSetpoints(
-                                heat=raw.heat if raw.heat is not None else merged.heat,
-                                cool=raw.cool if raw.cool is not None else merged.cool,
-                            )
-                        merged = raw
-                    assert merged is not None
-                    return merged
-
-                command = build
-            else:
-                self._queued.pop(ticket)
-            participants = compatible or [ticket]
-            for participant in participants:
-                self._started[participant].set()
-            error = None
-            try:
-                await self._async_execute_locked(command)
-            except HomeAssistantError as err:
-                error = err
-            except Exception as err:
-                error = _command_error(err)
-            for participant in participants:
-                self._results[participant].set_result(error)
-            task = asyncio.current_task()
-            assert task is not None
-            task.add_done_callback(lambda done: self._command_completed(done, participants))
-            self._results.pop(ticket)
-            self._started.pop(ticket, None)
-            return error
-
-    @callback
-    def _command_completed(self, task: asyncio.Task[Any], participants: list[int]) -> None:
-        if task.cancelled():
-            return
-        error = task.exception() or task.result()
-        if error is not None and not self._waiting.intersection(participants):
-            _LOGGER.warning(
-                "Command delivery failed without a waiting caller (%s)", type(error).__name__
-            )
-        self._waiting.difference_update(participants)
+        """Run a command in call order; waiting setpoints with the same key are merged."""
+        await self._commands.async_execute(command, coalesce)
 
     async def _async_execute_locked(self, command: Command | CommandBuilder) -> None:
         caps = self.capabilities
@@ -437,7 +320,7 @@ class KumoDeviceCoordinator(DataUpdateCoordinator[DeviceState]):
                 self.config_entry.async_create_background_task(
                     self.hass, self.async_request_refresh(), f"{DOMAIN} {self.serial} rollback"
                 )
-            raise _command_error(err) from err
+            raise command_error(err) from err
         except BaseException:
             self._rollback(token, before)
             self.holds.extend(self.serial, token, HOLD_TTL_LOCAL, self._clock.monotonic())
@@ -523,8 +406,7 @@ class KumoDeviceCoordinator(DataUpdateCoordinator[DeviceState]):
 
     async def async_shutdown(self) -> None:
         self._closing = True
-        await asyncio.gather(*self._command_tasks, return_exceptions=True)
-        self._queued.clear()
+        await self._commands.async_close()
         if self._unsub_post_write is not None:
             self._unsub_post_write()
             self._unsub_post_write = None
@@ -533,26 +415,6 @@ class KumoDeviceCoordinator(DataUpdateCoordinator[DeviceState]):
             self._unsub_hold = None
         self._remove_link_listener()
         await super().async_shutdown()
-
-
-def _command_error(err: Exception) -> HomeAssistantError:
-    if isinstance(err, NoRouteError):
-        return HomeAssistantError(translation_domain=DOMAIN, translation_key=err.reason)
-    if isinstance(err, ValueError):
-        return ServiceValidationError(
-            translation_domain=DOMAIN,
-            translation_key="invalid_command",
-            translation_placeholders={"error": str(err)},
-        )
-    if isinstance(err, RateLimitedError):
-        return HomeAssistantError(translation_domain=DOMAIN, translation_key="cloud_rate_limited")
-    if isinstance(err, AuthenticationError):
-        return HomeAssistantError(translation_domain=DOMAIN, translation_key="cloud_auth_failed")
-    return HomeAssistantError(
-        translation_domain=DOMAIN,
-        translation_key="command_failed",
-        translation_placeholders={"error": type(err).__name__},
-    )
 
 
 def _cloud_meta(values: Mapping[str, Any]) -> dict[str, Any]:
