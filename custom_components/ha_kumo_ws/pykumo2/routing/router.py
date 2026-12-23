@@ -19,6 +19,7 @@ from ..errors import (
     LocalTimeoutError,
 )
 from ..transport import Node, TransportKind
+from ..util.redact import short_serial
 from .address import AddressResolver
 from .health import HealthTracker
 from .policy import FALLBACK_STATES, RoutingPolicy
@@ -136,7 +137,7 @@ class DeviceLink:
             if self._local is not None and self._local.has_unit(self.serial):
                 await self._credentials_arrived()
             elif not self._auto:
-                raise CredentialsMissingError(self.serial)
+                raise CredentialsMissingError(short_serial(self.serial))
         if self.policy.local_ready(self._state):
             return await self._local_poll(nodes)
         await self._ensure_lease()
@@ -183,7 +184,9 @@ class DeviceLink:
             if not (self.policy.allow_cloud_retry_on_local_failure and cloud_ok):
                 raise
             assert self._cloud is not None
-            _LOGGER.debug("Local command failed for %s, retrying on cloud: %s", self.serial, err)
+            _LOGGER.debug(
+                "Local command failed for %s, retrying on cloud: %s", short_serial(self.serial), err
+            )
             await self._cloud.async_execute(self.serial, cmd, state)
             return TransportKind.CLOUD
         await self._on_local_success()
@@ -239,11 +242,13 @@ class DeviceLink:
             patch = await self._cloud.async_fetch(self.serial, nodes)
         except KumoError as err:
             level = logging.DEBUG if self._backstop_failing else logging.WARNING
-            _LOGGER.log(level, "Cloud backstop fetch for %s failed: %s", self.serial, err)
+            _LOGGER.log(
+                level, "Cloud backstop fetch for %s failed: %s", short_serial(self.serial), err
+            )
             self._backstop_failing = True
             return self._empty()
         if self._backstop_failing:
-            _LOGGER.info("Cloud backstop fetch for %s recovered", self.serial)
+            _LOGGER.info("Cloud backstop fetch for %s recovered", short_serial(self.serial))
             self._backstop_failing = False
         return self._tag(patch)
 
@@ -373,7 +378,7 @@ class DeviceLink:
             await self._leases.async_enter_fallback(self.serial, self.need_profile)
             self._profile_requested()
         except KumoError as err:
-            _LOGGER.debug("Cloud lease for %s failed: %s", self.serial, err)
+            _LOGGER.debug("Cloud lease for %s failed: %s", short_serial(self.serial), err)
 
     async def _ensure_permanent(self) -> None:
         if self._leases is None or self._leases.is_leased(self.serial):
@@ -382,7 +387,7 @@ class DeviceLink:
             await self._leases.async_hold_permanent(self.serial, self.need_profile)
             self._profile_requested()
         except KumoError as err:
-            _LOGGER.debug("Cloud lease for %s failed: %s", self.serial, err)
+            _LOGGER.debug("Cloud lease for %s failed: %s", short_serial(self.serial), err)
 
     def _profile_requested(self) -> None:
         if self.need_profile and self._leases is not None and self._leases.is_leased(self.serial):
@@ -402,12 +407,14 @@ class DeviceLink:
         try:
             await self._cloud.async_request_profile(self.serial)
         except KumoError as err:
-            _LOGGER.debug("Cloud profile for %s failed: %s", self.serial, type(err).__name__)
+            _LOGGER.debug(
+                "Cloud profile for %s failed: %s", short_serial(self.serial), type(err).__name__
+            )
 
     def _set_state(self, state: LinkState) -> None:
         if state is self._state:
             return
-        _LOGGER.debug("%s link %s -> %s", self.serial, self._state, state)
+        _LOGGER.debug("%s link %s -> %s", short_serial(self.serial), self._state, state)
         self._state = state
         for cb in list(self._listeners):
             cb(state)
@@ -421,4 +428,4 @@ class DeviceLink:
     def _task_done(self, task: asyncio.Task[None]) -> None:
         self._tasks.discard(task)
         if not task.cancelled() and (exc := task.exception()) is not None:
-            _LOGGER.warning("Background task for %s failed: %s", self.serial, exc)
+            _LOGGER.warning("Background task for %s failed: %s", short_serial(self.serial), exc)

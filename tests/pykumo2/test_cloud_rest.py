@@ -2,6 +2,7 @@
 
 import base64
 import json
+import logging
 from collections.abc import Callable
 
 import httpx
@@ -113,6 +114,21 @@ async def test_login_then_authed_calls_reuse_the_access_token() -> None:
         "appVersion": APP_VERSION,
     }
     assert login.headers["x-app-version"] == APP_VERSION
+
+
+async def test_only_command_bodies_are_logged(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.DEBUG, "custom_components.ha_kumo_ws")
+    rig = Rig()
+    body = {"deviceSerial": "12Z34P567F100123A", "commands": {"power": 1}}
+    await rig.rest.send_command(body)
+    rig.clock.advance(1300)
+    await rig.rest.send_command(body)
+    assert rig.paths()[0] == "/v3/login"
+    assert "/v3/refresh" in rig.paths()
+    logged = [r.getMessage() for r in caplog.records if r.getMessage().startswith("HTTP body")]
+    assert logged == ["HTTP body {'deviceSerial': '…123A', 'commands': {'power': 1}}"] * 2
+    for private in ("user@example.com", "'pw'", "Bearer", *rig.saved):
+        assert private not in caplog.text
 
 
 async def test_expired_access_token_is_refreshed_not_relogged() -> None:

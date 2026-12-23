@@ -7,6 +7,7 @@ from collections.abc import Awaitable, Callable
 from ..clock import Clock
 from ..errors import KumoError
 from ..transport import LeaseReason
+from ..util.redact import short_serial
 from .ports import CloudPort
 
 _LOGGER = logging.getLogger(__name__)
@@ -103,7 +104,7 @@ class CloudLeaseManager:
         """Acquire unless backing off; True once held. Raises the cloud error on failure."""
         retry_at = self._retry_at.get(serial)
         if retry_at is not None and self._clock.monotonic() < retry_at:
-            _LOGGER.debug("Cloud lease for %s backing off", serial)
+            _LOGGER.debug("Cloud lease for %s backing off", short_serial(serial))
             return False
         try:
             await self._cloud.async_acquire(serial, reason, want_profile=want_profile)
@@ -115,7 +116,7 @@ class CloudLeaseManager:
             await self._safe_release(serial, reason)
             raise
         if self._backoff.pop(serial, None) is not None:
-            _LOGGER.info("Cloud lease for %s acquired again", serial)
+            _LOGGER.info("Cloud lease for %s acquired again", short_serial(serial))
         self._retry_at.pop(serial, None)
         self._reasons.setdefault(serial, set()).add(reason)
         return True
@@ -126,7 +127,13 @@ class CloudLeaseManager:
         self._backoff[serial] = delay
         self._retry_at[serial] = self._clock.monotonic() + delay
         level = logging.WARNING if previous is None else logging.DEBUG
-        _LOGGER.log(level, "Cloud lease for %s failed, retry in %.0f s: %s", serial, delay, err)
+        _LOGGER.log(
+            level,
+            "Cloud lease for %s failed, retry in %.0f s: %s",
+            short_serial(serial),
+            delay,
+            err,
+        )
 
     def _cancel_timer(self, serial: str) -> None:
         self._release_at.pop(serial, None)
@@ -151,4 +158,4 @@ class CloudLeaseManager:
         try:
             await self._cloud.async_release(serial, reason)
         except KumoError as err:
-            _LOGGER.warning("Releasing cloud lease for %s failed: %s", serial, err)
+            _LOGGER.warning("Releasing cloud lease for %s failed: %s", short_serial(serial), err)

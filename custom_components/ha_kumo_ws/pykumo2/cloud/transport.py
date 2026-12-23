@@ -9,6 +9,7 @@ from ..domain.commands import Command
 from ..domain.state import DeviceState, StatePatch
 from ..errors import CloudError, CommandNotSupportedError, KumoError
 from ..transport import LeaseReason, Node, PushTransport, TransportKind
+from ..util.redact import short_serial
 from .codec import CloudCodec
 from .rest import CloudRestClient
 from .socket import CloudSocketSession
@@ -75,12 +76,12 @@ class CloudTransport:
             return self._patch({})
         site_id = self._sites.get(serial)
         if site_id is None:
-            raise CloudError(f"no site registered for {serial}")
+            raise CloudError(f"no site registered for {short_serial(serial)}")
         for zone in await self._site_zones(site_id):
             decoded = self._codec.decode_zone(zone)
             if decoded is not None and decoded[0] == serial:
                 return self._patch(decoded[1])
-        raise CloudError(f"{serial} not found in site zones")
+        raise CloudError(f"{short_serial(serial)} not found in site zones")
 
     async def async_acquire(
         self, serial: str, reason: LeaseReason, *, want_profile: bool = False

@@ -19,6 +19,7 @@ from .pykumo2.local.cn105 import InfoCode
 from .pykumo2.local.cn105.bus import REPLY_TIMEOUT_SECONDS
 from .pykumo2.local.cn105.telemetry import Cn105TelemetryReader, InfoBus
 from .pykumo2.transport import TransportKind
+from .pykumo2.util.redact import short_serial
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -87,7 +88,7 @@ class _ExclusiveBus:
         except KumoError as err:
             _LOGGER.debug(
                 "CN105 read for %s code=0x%02x failed: %s",
-                coordinator.serial,
+                short_serial(coordinator.serial),
                 code,
                 type(err).__name__,
             )
@@ -176,7 +177,9 @@ class Cn105Poller:
         if self._coordinator.link.state is not LinkState.LOCAL_OK:
             return
         self._task = self._entry.async_create_background_task(
-            self._hass, self._async_read(), f"{DOMAIN} {self._coordinator.serial} cn105"
+            self._hass,
+            self._async_read(),
+            f"{DOMAIN} {short_serial(self._coordinator.serial)} cn105",
         )
 
     async def _async_read(self) -> None:
@@ -192,7 +195,7 @@ class Cn105Poller:
                 return
         telemetry = await self._reader.read(mode=mode, codes=codes)
         if telemetry.read_at is None:
-            _LOGGER.debug("CN105 read for %s got no answer", coordinator.serial)
+            _LOGGER.debug("CN105 read for %s got no answer", short_serial(coordinator.serial))
             return
         patch = StatePatch(TransportKind.LOCAL, {"cn105": telemetry}, telemetry.read_at)
         coordinator.async_handle_push(patch)

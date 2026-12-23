@@ -313,7 +313,7 @@ async def test_only_an_unexpected_probe_error_is_logged(
     _clock, _repo, service = await _service(base, prober=Prober(set()))
     report = await service.async_merge([_unit(pw=password, crypto=CRYPTO_B)])
     assert report.rejected == {"S1": "unverified_candidate"}
-    assert ("Unexpected error checking the credentials of S1" in caplog.text) is logged
+    assert ("Unexpected error checking the credentials of …S1" in caplog.text) is logged
 
 
 async def test_pinned_address_wins() -> None:

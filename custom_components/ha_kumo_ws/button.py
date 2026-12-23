@@ -13,6 +13,7 @@ from .coordinator import KumoDeviceCoordinator
 from .entity import KumoHubEntity, KumoLocalEntity, async_setup_units
 from .hub import KumoConfigEntry, KumoHub
 from .pykumo2.domain.commands import RebootAdapter
+from .pykumo2.util.redact import short_serial
 
 _LOGGER = logging.getLogger(__name__)
 PARALLEL_UPDATES = 1
@@ -64,7 +65,8 @@ class KumoRefreshCredentialsButton(KumoHubEntity, ButtonEntity):
             "credential refresh",
         )
         if result.error or result.missing:
-            _LOGGER.warning("Credential refresh failed: %s", result.error or sorted(result.missing))
+            missing = sorted(map(short_serial, result.missing))
+            _LOGGER.warning("Credential refresh failed: %s", result.error or missing)
         if result.error:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,

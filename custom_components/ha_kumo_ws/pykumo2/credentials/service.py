@@ -8,6 +8,7 @@ from typing import Any, Protocol
 
 from ..clock import Clock
 from ..errors import AuthenticationError, KumoError
+from ..util.redact import short_serial
 from . import codec
 from .models import UnitCredentials
 from .provider import CloudCredentialProvider
@@ -142,7 +143,9 @@ class CredentialService:
         except KumoError:
             return False
         except Exception:
-            _LOGGER.exception("Unexpected error checking the credentials of %s", creds.serial)
+            _LOGGER.exception(
+                "Unexpected error checking the credentials of %s", short_serial(creds.serial)
+            )
             return False
 
     async def async_merge(
@@ -300,7 +303,7 @@ class CredentialService:
             ready = list(serials)
         if not ready:
             return result
-        _LOGGER.debug("credential refresh (%s) for %s", reason, ready)
+        _LOGGER.debug("credential refresh (%s) for %s", reason, [short_serial(s) for s in ready])
         self._global_attempt = now
         for serial in ready:
             self._unit_attempt[serial] = now

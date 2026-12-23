@@ -8,7 +8,7 @@ import httpx
 
 from ..clock import Clock
 from ..errors import AuthenticationError, CloudError, RateLimitedError
-from ..util.redact import redact
+from ..util.redact import redact_ids, short_path
 from .budget import CallCategory, CloudCallLedger
 from .const import APP_VERSION, BASE_URL, DEFAULT_HEADERS
 from .tokens import TokenInfo, TokenSource
@@ -60,7 +60,7 @@ class CloudRestClient:
 
     async def login(self, username: str, password: str) -> TokenInfo:
         body = {"username": username, "password": password, "appVersion": APP_VERSION}
-        response = await self._send("POST", "/v3/login", "login", body=body, log_body=False)
+        response = await self._send("POST", "/v3/login", "login", body=body)
         if response.status_code in _AUTH_REJECTED:
             raise AuthenticationError(f"login rejected: HTTP {response.status_code}")
         return TokenInfo.from_response(self._parse(response, "/v3/login", log=False), self._now)
@@ -72,7 +72,6 @@ class CloudRestClient:
             "refresh",
             body={"refresh": refresh_token},
             headers={"Authorization": f"Bearer {refresh_token}"},
-            log_body=False,
         )
         if response.status_code in _AUTH_REJECTED:
             raise AuthenticationError(f"refresh rejected: HTTP {response.status_code}")
@@ -134,6 +133,9 @@ class CloudRestClient:
                 "cloud rate-limit headroom reserved for commands",
                 retry_after=self._ledger.seconds_until_reset(),
             )
+        if body is not None:
+            # Logged here and not in _send, which also sends the login.
+            _LOGGER.debug("HTTP body %s", redact_ids(body))
         response: httpx.Response | None = None
         for attempt in range(2):
             token = await tokens.async_access_token()
@@ -141,7 +143,7 @@ class CloudRestClient:
             response = await self._send(method, path, category, body=body, headers=auth)
             if response.status_code != 401 or attempt:
                 break
-            _LOGGER.debug("HTTP %s %s got 401, renewing token", method, path)
+            _LOGGER.debug("HTTP %s %s got 401, renewing token", method, short_path(path))
             await tokens.async_invalidate(token)
         assert response is not None
         return self._parse(response, path)
@@ -154,13 +156,10 @@ class CloudRestClient:
         *,
         body: Mapping[str, Any] | None = None,
         headers: Mapping[str, str] | None = None,
-        log_body: bool = True,
     ) -> httpx.Response:
         self._ledger.record(category)
-        if log_body and body is not None:
-            _LOGGER.debug("HTTP %s %s %s", method, path, redact(body))
-        else:
-            _LOGGER.debug("HTTP %s %s", method, path)
+        shown = short_path(path)
+        _LOGGER.debug("HTTP %s %s", method, shown)
         try:
             response = await self._http().request(
                 method,
@@ -169,13 +168,14 @@ class CloudRestClient:
                 headers={**DEFAULT_HEADERS, **(headers or {})},
             )
         except httpx.HTTPError as err:
-            raise CloudError(f"{method} {path} failed: {type(err).__name__}") from err
+            raise CloudError(f"{method} {shown} failed: {type(err).__name__}") from err
         self._ledger.update_from_headers(response.headers)
         return response
 
     def _parse(self, response: httpx.Response, path: str, *, log: bool = True) -> Any:
         status = response.status_code
         data = _json(response)
+        path = short_path(path)
         if log or status >= 400:
             _LOGGER.debug("HTTP %s -> %s", path, status)
         if status == 429:

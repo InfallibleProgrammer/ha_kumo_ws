@@ -20,6 +20,7 @@ from .const import (
 )
 from .coordinator import KumoDeviceCoordinator
 from .pykumo2.domain.state import DeviceState
+from .pykumo2.util.redact import short_serial
 from .remote_steer import SetpointSteerer, async_restore_targets
 from .remote_temp import (
     RemoteTempFeeder,
@@ -108,7 +109,9 @@ class UnitServices:
     def async_local_route_added(self, serial: str) -> None:
         """A steered unit that gained local credentials is fed instead."""
         if serial in self.steerers and not self._wants_steering(serial):
-            self._hub.async_spawn(self._async_switch_to_feeder(serial), f"{serial} feeder switch")
+            self._hub.async_spawn(
+                self._async_switch_to_feeder(serial), f"{short_serial(serial)} feeder switch"
+            )
 
     @callback
     def async_start_unit(self, serial: str) -> None:
@@ -140,7 +143,7 @@ class UnitServices:
             # Without a restore owed, this only forgets the old target.
             self._hub.async_spawn(
                 async_restore_targets(coordinator, self.steer_records),
-                f"{serial} setpoint restore",
+                f"{short_serial(serial)} setpoint restore",
             )
         if steer:
             if entity_id and serial not in self.steerers:
@@ -163,7 +166,7 @@ class UnitServices:
         if self.source_records.pending(serial) and not (entity_id and manage_source):
             self._hub.async_spawn(
                 async_restore_source(coordinator, self.source_records),
-                f"{serial} temp source restore",
+                f"{short_serial(serial)} temp source restore",
             )
         if entity_id and serial not in self.feeders:
             feeder = RemoteTempFeeder(
@@ -186,7 +189,7 @@ class UnitServices:
         if not options.auto_off and (record := self.park_records.get(serial)) is not None:
             self._hub.async_spawn(
                 async_release(coordinator, self.park_records, record.mode),
-                f"{serial} fan park release",
+                f"{short_serial(serial)} fan park release",
             )
         if options.active and serial not in self.controllers:
             controller = SmartController(

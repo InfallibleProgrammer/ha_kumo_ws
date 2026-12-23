@@ -1,6 +1,7 @@
 """CloudSocketSession and CloudTransport against a fake Socket.IO server."""
 
 import asyncio
+import logging
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -178,6 +179,30 @@ async def test_events_reach_the_listener_only_for_leased_units() -> None:
 
     rig.socket.set_listener(broken)
     await client.fire("device_update", {"deviceSerial": "S1"})  # contained, not raised
+
+
+async def test_log_has_no_full_serial_or_account_details(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.DEBUG, "custom_components.ha_kumo_ws")
+    ours, other = "12Z34P567F100123A", "98Z76P543F100987B"
+    rig = Rig()
+    await rig.socket.acquire(ours, CLOUD_ONLY, force=("iuStatus",))
+    client = rig.server.client
+    await client.fire("device_update", {"deviceSerial": ours, "power": 1, "displayName": "Bedroom"})
+    await client.fire("device_update", {"deviceSerial": other, "power": 1})
+    await client.fire("device_update", {"power": 1})
+    await rig.socket.release(ours, CLOUD_ONLY)
+    await rig.socket.async_close()
+    for private in (ours, other, "Bedroom", "u1"):
+        assert private not in caplog.text
+    for expected in (
+        "Socket device_update: {'deviceSerial': '…123A', 'power': 1",
+        "Socket emit force_adapter_request …123A iuStatus",
+        "Socket emit subscribe account",
+        "Socket emit unsubscribe …123A",
+        "for unleased serial …987B",
+        "Ignoring device_update without a serial",
+    ):
+        assert expected in caplog.text
 
 
 async def test_last_release_unsubscribes_then_disconnects_when_idle() -> None:

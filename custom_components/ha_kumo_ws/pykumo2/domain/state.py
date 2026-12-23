@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..transport import TransportKind
+from ..util.redact import short_serial
 from .capabilities import Capabilities
 from .enums import FanSpeed, HvacMode, LinkState, TempSource, VaneDirection
 from .holds import HoldTable
@@ -122,7 +123,9 @@ def apply_patch(
     """Return state with patch applied; held keys keep their optimistic value."""
     unknown = patch.values.keys() - _PATCHABLE
     if unknown:
-        _LOGGER.debug("Ignoring unknown state keys for %s: %s", state.serial, sorted(unknown))
+        _LOGGER.debug(
+            "Ignoring unknown state keys for %s: %s", short_serial(state.serial), sorted(unknown)
+        )
     values = {k: v for k, v in patch.values.items() if k in _PATCHABLE}
     if holds is not None:
         values = holds.filter(state.serial, values, now, since)

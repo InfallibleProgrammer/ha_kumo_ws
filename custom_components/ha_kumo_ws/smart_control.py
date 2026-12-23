@@ -36,6 +36,7 @@ from .coordinator import KumoDeviceCoordinator
 from .pykumo2.domain.commands import SetFanSpeed, SetMode, SetPower
 from .pykumo2.domain.enums import FanSpeed, HvacMode
 from .pykumo2.domain.state import DeviceState
+from .pykumo2.util.redact import short_serial
 from .remote_temp import fresh_celsius
 
 _LOGGER = logging.getLogger(__name__)
@@ -219,12 +220,16 @@ async def async_release(
         try:
             await coordinator.async_execute(SetMode(mode))
         except ServiceValidationError as err:
-            _LOGGER.warning("Could not resume parked unit %s: %s", coordinator.serial, err)
+            _LOGGER.warning(
+                "Could not resume parked unit %s: %s", short_serial(coordinator.serial), err
+            )
             break
         except HomeAssistantError as err:
             if not warned:
                 warned = True
-                _LOGGER.warning("Could not resume parked unit %s: %s", coordinator.serial, err)
+                _LOGGER.warning(
+                    "Could not resume parked unit %s: %s", short_serial(coordinator.serial), err
+                )
             await asyncio.sleep(RESUME_RETRY_S)
         else:
             break
@@ -469,7 +474,9 @@ class SmartController(UnitController):
                 if self.smart_fan_active and self.parked_mode is None:
                     await self._coordinator.async_execute(SetFanSpeed(speed))
             except HomeAssistantError as err:
-                _LOGGER.warning("Could not set the fan speed of %s: %s", self._serial, err)
+                _LOGGER.warning(
+                    "Could not set the fan speed of %s: %s", short_serial(self._serial), err
+                )
 
     async def _async_park(self, mode: HvacMode) -> None:
         epoch, on_since = self._epoch, self._on_since
@@ -488,7 +495,7 @@ class SmartController(UnitController):
         self._settle_until = now + SETTLE_S
         if error is None:
             self._records.touch(self._serial, now)
-            _LOGGER.debug("Parked %s in %s", self._serial, mode)
+            _LOGGER.debug("Parked %s in %s", short_serial(self._serial), mode)
         else:
             # The unit may have turned off anyway; keep the record and let a poll decide.
             if isinstance(error, ServiceValidationError):
@@ -498,14 +505,14 @@ class SmartController(UnitController):
             self._retry_at = now + PARK_RETRY_S
             # The rollback to power on is not a fresh start.
             self._on_since = on_since
-            _LOGGER.warning("Could not park %s: %s", self._serial, error)
+            _LOGGER.warning("Could not park %s: %s", short_serial(self._serial), error)
         self._coordinator.async_update_listeners()
 
     async def _async_resume(self, mode: HvacMode) -> None:
         with self._hold():
             error = await self._async_send_resume(mode)
         if error is not None:
-            _LOGGER.warning("Could not resume %s: %s", self._serial, error)
+            _LOGGER.warning("Could not resume %s: %s", short_serial(self._serial), error)
         self._coordinator.async_update_listeners()
 
     async def _async_send_resume(self, mode: HvacMode) -> HomeAssistantError | None:

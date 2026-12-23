@@ -15,6 +15,7 @@ from .pykumo2.domain.commands import Command, SetSetpoints
 from .pykumo2.domain.state import DeviceState
 from .pykumo2.errors import AuthenticationError, KumoError, RateLimitedError
 from .pykumo2.routing.policy import NoRouteError
+from .pykumo2.util.redact import short_serial
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -74,7 +75,9 @@ class CommandQueue:
         else:
             delivery = self._last = _Delivery(coalesce, {caller: command})
             delivery.task = self._entry.async_create_background_task(
-                self._hass, self._async_deliver(delivery), f"{DOMAIN} {self._serial} command"
+                self._hass,
+                self._async_deliver(delivery),
+                f"{DOMAIN} {short_serial(self._serial)} command",
             )
             self._tasks.add(delivery.task)
             delivery.task.add_done_callback(partial(self._delivered, delivery))
@@ -102,7 +105,9 @@ class CommandQueue:
             except (KumoError, ValueError) as err:
                 return command_error(err)
             except Exception as err:
-                _LOGGER.exception("Unexpected error in a command for %s", self._serial)
+                _LOGGER.exception(
+                    "Unexpected error in a command for %s", short_serial(self._serial)
+                )
                 return command_error(err)
             return None
 

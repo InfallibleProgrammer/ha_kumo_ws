@@ -1,6 +1,14 @@
 """Tests for secret redaction in logs and diagnostics."""
 
-from custom_components.ha_kumo_ws.pykumo2.util.redact import REDACTED, redact, redact_url
+import pytest
+
+from custom_components.ha_kumo_ws.pykumo2.util.redact import (
+    REDACTED,
+    redact,
+    redact_ids,
+    redact_url,
+    short_path,
+)
 
 
 def test_redacts_secret_keys_recursively() -> None:
@@ -40,3 +48,36 @@ def test_redact_url_masks_signature_only() -> None:
     assert redact_url(url) == f"http://10.0.0.5/api?m={REDACTED}&other=1#frag"
     assert redact_url("http://x/api?a=1&m=abc") == f"http://x/api?a=1&m={REDACTED}"
     assert redact_url("http://x/api?mode=heat") == "http://x/api?mode=heat"
+
+
+def test_redact_ids_hides_what_identifies_a_unit_or_home() -> None:
+    data = {
+        "deviceSerial": "12Z34P567F100123A",
+        "adapter": [{"macAddress": "aa:bb", "displayName": "Bedroom", "siteId": "s", "ssid": ""}],
+        "commands": {"power": 1, "operationMode": "heat"},
+        "userId": 7,
+        "password": "secret",
+    }
+    assert redact_ids(data) == {
+        "deviceSerial": "…123A",
+        "adapter": [
+            {"macAddress": REDACTED, "displayName": REDACTED, "siteId": REDACTED, "ssid": ""}
+        ],
+        "commands": {"power": 1, "operationMode": "heat"},
+        "userId": REDACTED,
+        "password": REDACTED,
+    }
+
+
+@pytest.mark.parametrize(
+    ("path", "shown"),
+    [
+        ("/v3/devices/12Z34P567F100123A", "/v3/devices/…123A"),
+        ("/v3/devices/12Z34P567F100123A/status", "/v3/devices/…123A/status"),
+        ("/v3/sites/0a1b2c3d-4e5f/zones", "/v3/sites/…4e5f/zones"),
+        ("/v3/devices/send-command", "/v3/devices/send-command"),
+        ("/v3/sites/", "/v3/sites/"),
+    ],
+)
+def test_short_path_keeps_only_the_end_of_ids(path: str, shown: str) -> None:
+    assert short_path(path) == shown

@@ -1,6 +1,7 @@
 """CloudLeaseManager cooldown/backoff and AddressResolver rescans."""
 
 import asyncio
+import logging
 
 import pytest
 
@@ -173,6 +174,16 @@ async def test_failed_hint_restores_the_old_address_and_rescans() -> None:
     assert creds.set_addresses == [("S1", "192.0.2.40")]
     assert local.addresses["S1"] == "192.0.2.40"
     assert resolver.lost == frozenset()
+
+
+async def test_rescan_does_not_log_the_whole_serial(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.DEBUG, "custom_components.ha_kumo_ws")
+    serial = "12Z34P567F100123A"
+    _clock, _local, _creds, _scanner, resolver = _resolver({serial: "192.0.2.40"})
+    resolver.mark_lost(serial)
+    await resolver.async_resolve(serial)
+    assert "Rescan matched ['…123A']" in caplog.text
+    assert serial not in caplog.text
 
 
 async def test_rescans_are_rate_limited_and_shared() -> None:

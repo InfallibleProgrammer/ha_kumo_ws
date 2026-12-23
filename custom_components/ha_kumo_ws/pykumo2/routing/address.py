@@ -6,6 +6,7 @@ from collections.abc import Callable
 
 from ..clock import Clock
 from ..errors import KumoError, LocalError
+from ..util.redact import short_serial
 from .ports import CredentialPort, LocalPort, Scanner
 
 _LOGGER = logging.getLogger(__name__)
@@ -110,7 +111,7 @@ class AddressResolver:
             await self._creds.async_set_address(serial, ip)
             self._local.update_address(serial, ip)
             self._lost.discard(serial)
-        _LOGGER.debug("Rescan matched %s", sorted(matches))
+        _LOGGER.debug("Rescan matched %s", sorted(map(short_serial, matches)))
         self._last_matches = matches
         return matches
 

@@ -270,7 +270,7 @@ async def test_failed_resume_is_retried_after_a_minute(
     unit.error = HomeAssistantError("offline")
     await live(hass, freezer, unit, 6 * MINUTE, room=19)
     assert unit.sent[0] == RESUME
-    assert "Could not resume S1: offline" in caplog.text
+    assert "Could not resume …S1: offline" in caplog.text
     unit.error = None
     await live(hass, freezer, unit, 90, room=19)
     assert unit.data.power

@@ -12,7 +12,7 @@ from ..clock import Clock
 from ..credentials.models import Secret
 from ..errors import CloudError, KumoError
 from ..transport import LeaseReason
-from ..util.redact import redact
+from ..util.redact import redact_ids, short_serial
 from .budget import CloudCallLedger
 from .const import SOCKET_URL
 from .tokens import TokenSource
@@ -184,7 +184,7 @@ class CloudSocketSession:
                 await self.release(serial, reason)
         missing = wanted - found.keys()
         if missing:
-            _LOGGER.debug("No adapter password for %s", sorted(missing))
+            _LOGGER.debug("No adapter password for %s", sorted(map(short_serial, missing)))
         return found
 
     async def _forget(self, serial: str, reason: LeaseReason) -> None:
@@ -367,10 +367,13 @@ class CloudSocketSession:
 
     def _on_event(self, event: str, payload: Any) -> None:
         serial = payload.get("deviceSerial") if isinstance(payload, Mapping) else None
-        if not isinstance(serial, str) or serial not in self.leased:
-            _LOGGER.debug("Ignoring %s for unleased serial %r", event, serial)
+        if not isinstance(serial, str):
+            _LOGGER.debug("Ignoring %s without a serial", event)
             return
-        _LOGGER.debug("Socket %s: %s", event, redact(payload))
+        if serial not in self.leased:
+            _LOGGER.debug("Ignoring %s for unleased serial %s", event, short_serial(serial))
+            return
+        _LOGGER.debug("Socket %s: %s", event, redact_ids(payload))
         pending = self._pending_force.get(serial)
         if pending:
             pending.difference_update(t for t, ev in _ANSWERED_BY.items() if ev == event)
@@ -395,17 +398,25 @@ class CloudSocketSession:
             if request_type not in _ANSWERED_BY:
                 pending.discard(request_type)
 
-    async def _emit(self, event: str, data: Any) -> None:
+    async def _emit(self, event: str, data: str | tuple[str, str]) -> None:
         client = self._client
         if client is None:
             return
         self._ledger.record("socket_emit")
-        _LOGGER.debug("Socket emit %s %s", event, data)
+        _LOGGER.debug("Socket emit %s %s", event, _loggable(data))
         try:
             await client.emit(event, data)
         # Its transports raise many error types, and the socket reconnects by itself.
         except Exception as err:  # noqa: BLE001
             _LOGGER.debug("Socket emit %s failed: %s", event, type(err).__name__)
+
+
+def _loggable(data: str | tuple[str, str]) -> str:
+    """What was asked for which unit, without the full serial number or the user's ID."""
+    if isinstance(data, str):
+        return short_serial(data)
+    serial, detail = data
+    return f"{short_serial(serial)} {detail}" if serial else "account"
 
 
 async def _cancel_and_wait(task: asyncio.Task[None] | None) -> None:
