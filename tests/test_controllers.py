@@ -12,6 +12,7 @@ from homeassistant.helpers import issue_registry as ir
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.components.recorder.common import async_wait_recording_done
 
+from custom_components.ha_kumo_ws import remote_steer
 from custom_components.ha_kumo_ws.const import DOMAIN
 from custom_components.ha_kumo_ws.pykumo2.domain.commands import (
     InjectRoomTemp,
@@ -324,8 +325,11 @@ async def test_feeder_stop_cancels_the_lost_sensor_timer(
 
 
 @pytest.fixture
-async def steerer(hass: HomeAssistant, entry: MockConfigEntry) -> tuple[FakeUnit, SetpointSteerer]:
+async def steerer(
+    hass: HomeAssistant, entry: MockConfigEntry, monkeypatch: pytest.MonkeyPatch
+) -> tuple[FakeUnit, SetpointSteerer]:
     """Started, with a learned bias of 2 degrees, so it wants to write 23."""
+    monkeypatch.setattr(remote_steer, "SEED_DELAY_S", 0)
     unit = FakeUnit(room_temp=22.0)
     unit.gate = asyncio.Event()
     records = SteerRecords(hass, entry.entry_id)

@@ -433,6 +433,25 @@ async def test_steering_starts_from_the_current_target_after_it_was_off(
     hass.config_entries.async_update_entry(entry, options={"remote_temp": _sensor_for(BEDROOM)})
     await reload(hass, entry)
     assert _climate(hass, "bedroom")["temperature"] == 23
+    report(hass)
+    await pass_time(hass, freezer, 31)
+    assert _climate(hass, "bedroom")["temperature"] == 23
+    assert [c["commands"]["spHeat"] for c in kumo.commands] == [24]
+
+
+async def test_steering_ignores_an_old_answer_from_the_cloud(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, setup: Setup, kumo: FakeKumo
+) -> None:
+    """Kumo's REST API can be about 20 seconds behind; the push socket is not."""
+    records = SteerRecords(hass, ENTRY_ID)
+    records.record(BEDROOM).bias["heat"] = 1.0
+    await records.async_save()
+    await setup(remote_temp=_sensor_for(BEDROOM))
+    assert kumo.commands == []
+    kumo.push(BEDROOM, spHeat=23)
+    report(hass)
+    await pass_time(hass, freezer, 31)
+    assert _climate(hass, "bedroom")["temperature"] == 23
     assert [c["commands"]["spHeat"] for c in kumo.commands] == [24]
 
 
