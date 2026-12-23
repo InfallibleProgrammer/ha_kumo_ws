@@ -238,7 +238,7 @@ async def test_cn105(hass: HomeAssistant, local: MockConfigEntry) -> None:
 
 STEERING = {
     "trim": True,
-    "bias_tau": 20,
+    "bias_tau": 25,
     "trim_time": 120,
     "max_trim": 3.6,
     "min_write": 5,
@@ -260,7 +260,7 @@ async def test_map_and_remove_a_room_sensor(hass: HomeAssistant, load_entry: Loa
             "stale_after": 600,
             "lost_after": 2700,
             "trim": True,
-            "bias_tau": 1200,
+            "bias_tau": 1500,
             "trim_time": 7200,
             "max_trim": 2.0,
             "min_write": 300,
@@ -270,7 +270,9 @@ async def test_map_and_remove_a_room_sensor(hass: HomeAssistant, load_entry: Loa
     }
     result = await _open(hass, entry, "remote_temp")
     assert result["description_placeholders"]["mapped"] == f"{OFFICE_LABEL} = sensor.office"
-    await _next(hass, await _next(hass, result, unit=OFFICE), **form)
+    result = await _next(hass, result, unit=OFFICE)
+    assert suggested(result) == {"entity_id": "sensor.office", **form}
+    await _next(hass, result, **form)
     assert entry.options["remote_temp"] == {}
 
 
@@ -333,6 +335,7 @@ async def test_tune_one_unit_then_return_to_defaults(
     result = await _open(hass, entry, "fan_park")
     assert result["description_placeholders"]["enabled"] == OFFICE_LABEL
     result = await _next(hass, result, smart_fan=False, enabled=False, unit=OFFICE)
+    assert suggested(result) == {"use_defaults": False, "fan": FAN, "auto_off": AUTO_OFF}
     await _next(hass, result, use_defaults=True, fan=FAN, auto_off=AUTO_OFF)
     assert entry.options["fan_park"] == {}
 
