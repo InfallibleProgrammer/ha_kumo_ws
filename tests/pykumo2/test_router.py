@@ -390,3 +390,66 @@ async def test_listener_can_be_removed() -> None:
     await rig.fail_local(LocalProtocolError(), times=1)
     assert seen == []
     assert rig.states == [LinkState.LOCAL_DEGRADED]
+
+
+async def test_local_only_recovers_once_credentials_arrive() -> None:
+    rig = Rig(ConnectionMode.LOCAL_ONLY, has_cloud=False, units=())
+    await rig.link.async_start()
+    with pytest.raises(CredentialsMissingError):
+        await rig.link.async_poll(NODES)
+    rig.local.units.add("S1")
+    await rig.link.async_on_credentials_changed()
+    assert rig.link.state is LinkState.LOCAL_OK
+    assert (await rig.link.async_poll(NODES)).source is TransportKind.LOCAL
+
+
+@pytest.mark.parametrize(
+    ("first", "state"),
+    [
+        (LocalAuthError("no"), LinkState.AUTH_STALE),
+        (LocalTimeoutError("no"), LinkState.ADDRESS_LOST),
+        (LocalProtocolError("odd"), LinkState.LOCAL_DEGRADED),
+    ],
+)
+async def test_local_only_keeps_the_known_cause_of_an_outage(
+    first: Exception, state: LinkState
+) -> None:
+    rig = Rig(ConnectionMode.LOCAL_ONLY, has_cloud=False)
+    await rig.link.async_start()
+    for error in (first, first, first, LocalProtocolError("odd")):
+        rig.local.fetch_error = error
+        with pytest.raises(type(error)):
+            await rig.link.async_poll(NODES)
+    assert rig.link.state is state
+    assert rig.creds.refresh_calls == []  # there is no cloud to ask
+
+
+async def test_unexpected_refresh_error_is_logged(caplog: pytest.LogCaptureFixture) -> None:
+    rig = Rig()
+    await rig.link.async_start()
+
+    async def fail(*_args: object, **_kwargs: object) -> FakeRefresh:
+        raise RuntimeError("bug")
+
+    rig.creds.async_request_refresh = fail  # type: ignore[method-assign]
+    await rig.fail_local(LocalAuthError("no"))
+    await rig.settle()
+    assert rig.link.state is LinkState.AUTH_STALE
+    assert "Background task for S1 failed" in caplog.text
+
+
+async def test_failed_profile_request_is_tried_again() -> None:
+    rig = Rig(ConnectionMode.CLOUD_ONLY, has_local=False)
+    rig.link.need_profile = True
+    calls: list[str] = []
+
+    async def fail(serial: str) -> None:
+        calls.append(serial)
+        raise CloudError("no")
+
+    rig.cloud.async_request_profile = fail  # type: ignore[method-assign]
+    await rig.link.async_start()
+    for _ in range(6):
+        rig.clock.advance(3600)
+        await rig.link.async_poll(NODES)
+    assert len(calls) > 1

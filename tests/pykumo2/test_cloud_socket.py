@@ -410,3 +410,85 @@ async def test_pushes_become_state_patches() -> None:
     assert HvacMode.HEAT in values[1]["capabilities"].hvac_modes
     assert "capabilities" in values[2]  # overlay changed: profile decoded again
     assert len(values) == 3  # same overlay again: nothing new
+
+
+async def test_reconnecting_keeps_trying_with_longer_waits() -> None:
+    rig = Rig()
+    await rig.socket.acquire("S1", FALLBACK)
+    rig.sleeps.release.set()
+    rig.server.fail = OSError("down")
+    await rig.server.client.fire("disconnect", "server disconnect")
+    for _ in range(200):
+        await asyncio.sleep(0)
+        if len(rig.sleeps.delays) >= 3:
+            rig.server.fail = None
+        if rig.socket.connected:
+            break
+    assert rig.socket.connected
+    assert rig.sleeps.delays[:3] == sorted(set(rig.sleeps.delays[:3]))
+    assert rig.socket.subscribed == frozenset({"S1"})
+    await rig.socket.async_close()
+
+
+async def test_events_of_a_replaced_connection_are_ignored() -> None:
+    rig = Rig()
+    await rig.socket.acquire("S1", FALLBACK)
+    old = rig.server.client
+    rig.sleeps.release.set()
+    await old.fire("disconnect", "server disconnect")
+    await _turns(20)
+    assert rig.server.client is not old
+    assert rig.socket.connected
+
+    old.shut = False
+    await old.fire("connect")
+    assert old.shut  # it may not stay connected next to the new one
+    await old.fire("disconnect", "transport close")
+    await old.fire("connect_error", "unauthorized")
+    await old.fire("device_update", {"deviceSerial": "S1", "power": 1})
+    assert rig.socket.connected
+    assert rig.events == []
+    assert rig.tokens.invalidated == []
+    await rig.socket.async_close()
+
+
+async def test_failing_listener_does_not_break_the_socket(caplog: pytest.LogCaptureFixture) -> None:
+    rig = Rig()
+
+    def fail(_event: str, _payload: Any) -> None:
+        raise RuntimeError
+
+    rig.socket.set_listener(fail)
+    await rig.socket.acquire("S1", FALLBACK)
+    await rig.server.client.fire("device_update", {"deviceSerial": "S1"})
+    assert "Socket listener failed for device_update" in caplog.text
+    assert rig.socket.connected
+
+
+async def test_failed_emit_does_not_raise() -> None:
+    rig = Rig()
+    await rig.socket.acquire("S1", FALLBACK)
+
+    async def fail(_event: str, _data: Any) -> None:
+        raise OSError("closing")
+
+    rig.server.client.emit = fail  # type: ignore[method-assign]
+    await rig.socket.acquire("S2", FALLBACK)
+    assert rig.socket.leased == frozenset({"S1", "S2"})
+
+
+@pytest.mark.parametrize(
+    ("message", "tried"), [("unauthorized", True), ("connection refused", False)]
+)
+async def test_failed_token_renewal_does_not_raise(message: str, tried: bool) -> None:
+    rig = Rig()
+    await rig.socket.acquire("S1", FALLBACK)
+    calls: list[str] = []
+
+    async def fail(token: str) -> None:
+        calls.append(token)
+        raise AuthenticationError("no")
+
+    rig.tokens.async_invalidate = fail  # type: ignore[method-assign]
+    await rig.server.client.fire("connect_error", message)
+    assert calls == (["tok"] if tried else [])

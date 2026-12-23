@@ -35,6 +35,8 @@ source = ["custom_components/ha_kumo_ws"]
 branch = true
 
 [tool.coverage.report]
+# Raise this as tests are added. CI also checks the code outside pykumo2/local, see tests.yml.
+fail_under = 91
 show_missing = true
 skip_empty = true
 
