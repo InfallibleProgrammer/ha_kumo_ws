@@ -332,7 +332,7 @@ class KumoHub:
                 self._known[serial] = (self._known[serial][0], address)
 
     def _cloud_required(self, serials: Iterable[str]) -> bool:
-        """Cloud is required unless every unit has a started local route."""
+        """Cloud is required unless every unit has a local route."""
         serials = tuple(serials)
         return not serials or any(self._unit_needs_cloud(serial) for serial in serials)
 
@@ -344,8 +344,8 @@ class KumoHub:
         return (
             self.local is None
             or not self.local.has_unit(serial)
-            or link is None
-            or link.state in (LinkState.AUTH_STALE, LinkState.NO_CREDENTIALS)
+            # Links are made after the inventory is loaded; until then, having credentials counts.
+            or (link is not None and link.state in (LinkState.AUTH_STALE, LinkState.NO_CREDENTIALS))
         )
 
     async def _async_load_inventory(self) -> Units:
