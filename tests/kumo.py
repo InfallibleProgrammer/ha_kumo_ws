@@ -3,13 +3,14 @@
 import base64
 import json
 import time
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from typing import Any, ClassVar
 
 import httpx
 
 from custom_components.ha_kumo_ws.pykumo2.credentials.models import Secret, UnitCredentials
+from custom_components.ha_kumo_ws.pykumo2.local.cn105.frames import build_cn105_frame
 
 USER, PASSWORD = "user@example.com", "pw"
 SITE = "site-1234"
@@ -18,7 +19,7 @@ OFFICE, BEDROOM = "SERIAL-OFFICE", "SERIAL-BEDROOM"
 LOCAL_PASSWORD, CRYPTO = "c2VjcmV0LWE=", "00112233445566778899"
 
 
-def jwt(lifetime: float = 86400) -> str:
+def jwt(lifetime: float = 365 * 86400) -> str:
     def part(obj: object) -> str:
         return base64.urlsafe_b64encode(json.dumps(obj).encode()).decode().rstrip("=")
 
@@ -42,11 +43,18 @@ class FakeKumo:
         }
         self.issued: list[str] = []  # refresh tokens, oldest first
         self.commands: list[dict[str, Any]] = []
+        self.relayed: list[dict[str, Any]] = []  # commands passed on to the adapter
         self.models: dict[str, str] = {}
         self.crypto: dict[str, str] = {}  # crypto serials, part of the local credentials
         self.gives_refresh_token = True
         self.down = False
         self.command_status = 200
+        self.listener: Callable[[str, dict[str, Any]], None] | None = None
+
+    def push(self, serial: str, event: str = "device_update", **payload: Any) -> None:
+        """Deliver an event over the push socket."""
+        assert self.listener is not None
+        self.listener(event, {"deviceSerial": serial, **payload})
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
@@ -69,6 +77,9 @@ class FakeKumo:
         if path == "/v3/devices/send-command":
             self.commands.append(json.loads(request.content))
             return httpx.Response(self.command_status, json={})
+        if path.endswith("/relay-command"):
+            self.relayed.append(json.loads(request.content))
+            return httpx.Response(200, json={})
         if path.endswith("/status"):
             serial = path.split("/")[-2]
             crypto = self.crypto.get(serial)
@@ -105,6 +116,11 @@ class FakeAdapter:
         self.requests: list[str] = []
         self.status = dict(self.DEFAULTS)
         self.sensors: dict[str, dict[str, Any]] = {}  # paired wireless sensors by slot
+        self.cn105: dict[int, bytes] = {}  # reply payload by info code; others are refused
+        self.reply = ""
+        self.error: Exception | None = None  # raised by every call while set
+        self.reads: list[str] = []
+        self.closed = False
 
     def set_address(self, address: str) -> None:
         self.address = address
@@ -119,15 +135,23 @@ class FakeAdapter:
 
     async def request(self, body: bytes) -> dict[str, Any]:
         self.requests.append(body.decode())
+        self._check()
+        settings = json.loads(body)["c"].get("indoorUnit", {}).get("settings")
+        if settings is not None:
+            return self._raw_frame(settings["rawITPFrame"])
         return {"r": {"indoorUnit": {"status": dict(self.status)}}}
 
     async def send(self, body: bytes) -> dict[str, Any]:
-        values: Mapping[str, Any] = json.loads(body)["c"]["indoorUnit"]["status"]
-        self.sent.append(dict(values))
-        self.status.update(values)
+        self._check()
+        ((node, change),) = json.loads(body)["c"].items()
+        self.sent.append(change["status"])
+        if node == "indoorUnit":
+            self.status.update(change["status"])
         return {"r": {}}
 
     async def retrieve(self, path: Sequence[str], *_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        self._check()
+        self.reads.append(path[-1])
         nodes = {"status": self.status, "profile": {"hasModeHeat": True, "numberOfFanSpeeds": 5}}
         node: Any = dict(nodes.get(path[-1], {})) if path[0] == "indoorUnit" else {}
         if path[0] == "sensors":
@@ -137,4 +161,19 @@ class FakeAdapter:
         return {"r": node}
 
     async def aclose(self) -> None:
-        """Nothing to close."""
+        self.closed = True
+
+    def _check(self) -> None:
+        if self.error is not None:
+            raise self.error
+
+    def _raw_frame(self, request: Mapping[str, Any]) -> dict[str, Any]:
+        """Take a CN105 request, or hand over the reply to the last one."""
+        if not request:
+            frame = {"frame": self.reply}
+            return {"r": {"indoorUnit": {"settings": {"rawITPFrame": frame}}}}
+        code = bytes.fromhex(request["frame"])[5]
+        if code not in self.cn105:
+            return {}
+        self.reply = build_cn105_frame(0x62, bytes([code]) + self.cn105[code]).hex()
+        return {"r": {}}

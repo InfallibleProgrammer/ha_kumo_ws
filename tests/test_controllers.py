@@ -1,13 +1,16 @@
 """Start, stop and task handling of the per-unit background controllers."""
 
 import asyncio
+from unittest.mock import patch
 
 import pytest
 from freezegun.api import FrozenDateTimeFactory
-from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.components.recorder import Recorder
+from homeassistant.core import HomeAssistant, State
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import issue_registry as ir
 from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.components.recorder.common import async_wait_recording_done
 
 from custom_components.ha_kumo_ws.const import DOMAIN
 from custom_components.ha_kumo_ws.pykumo2.domain.commands import (
@@ -20,7 +23,14 @@ from custom_components.ha_kumo_ws.pykumo2.domain.commands import (
 )
 from custom_components.ha_kumo_ws.pykumo2.domain.enums import FanSpeed, HvacMode, TempSource
 from custom_components.ha_kumo_ws.remote_steer import SetpointSteerer
-from custom_components.ha_kumo_ws.remote_temp import RemoteTempFeeder, SourceRecords
+from custom_components.ha_kumo_ws.remote_temp import (
+    RemoteTempFeeder,
+    SourceRecords,
+    async_longest_report_gap,
+    async_restore_source,
+    auto_stale_after,
+    state_celsius,
+)
 from custom_components.ha_kumo_ws.smart_control import ControlOptions, ParkRecords, SmartController
 from custom_components.ha_kumo_ws.steer_model import SteerOptions
 from custom_components.ha_kumo_ws.steer_records import SteerRecords
@@ -111,6 +121,190 @@ async def test_feeder_reports_a_lost_sensor_until_stopped(
     assert unit.data.temp_source is TempSource.RETURNAIR
     await controller.async_stop()
     assert not issues.async_get_issue(DOMAIN, f"remote_temp_source_lost_{SERIAL}")
+
+
+async def test_feeder_resumes_once_the_sensor_is_back(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, feeder: tuple[FakeUnit, RemoteTempFeeder]
+) -> None:
+    unit, controller = feeder
+    controller.async_start()
+    await settle(hass)
+    unit.error = HomeAssistantError("no answer")
+    hass.states.async_set(SENSOR, "unavailable")
+    await wait(hass, freezer, 601)
+    assert unit.data.temp_source is TempSource.API  # the restore failed
+    unit.error = None
+    await wait(hass, freezer, 21)  # and is tried again
+    assert unit.data.temp_source is TempSource.RETURNAIR
+    assert not controller.managed
+
+    unit.sent.clear()
+    report(hass, 19)
+    await wait(hass, freezer, 6)
+    assert unit.sent == [SetTempSource(TempSource.API), InjectRoomTemp(19.0)]
+    assert not ir.async_get(hass).async_get_issue(DOMAIN, f"remote_temp_source_lost_{SERIAL}")
+    await controller.async_stop()
+
+
+async def test_feeder_leaves_a_source_chosen_by_someone_else(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, feeder: tuple[FakeUnit, RemoteTempFeeder]
+) -> None:
+    unit, controller = feeder
+    controller.async_start()
+    await settle(hass)
+    unit.sent.clear()
+    unit.update(temp_source=TempSource.SENSOR0)
+    for _ in range(3):
+        await wait(hass, freezer, 21)
+    assert unit.sent == []
+
+    unit.update(temp_source=TempSource.API)  # handed back
+    await wait(hass, freezer, 21)
+    assert unit.sent == [InjectRoomTemp(20.0)]
+    unit.sent.clear()
+    unit.update(temp_source=TempSource.SENSOR0)
+    await controller.async_stop()
+    assert unit.sent == []  # their choice also survives stopping
+
+
+async def test_feeder_takes_over_again_after_an_adapter_reset(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, feeder: tuple[FakeUnit, RemoteTempFeeder]
+) -> None:
+    unit, controller = feeder
+    controller.async_start()
+    await settle(hass)
+    unit.sent.clear()
+    unit.update(temp_source=TempSource.UNSET)
+    report(hass, 20)
+    await wait(hass, freezer, 21)
+    assert unit.sent[:2] == [SetTempSource(TempSource.API), InjectRoomTemp(20.0)]
+    await controller.async_stop()
+    assert unit.data.temp_source is TempSource.RETURNAIR
+
+
+@pytest.mark.parametrize("source", [TempSource.API, TempSource.RETURNAIR])
+async def test_feeder_only_sends_the_temperature_when_the_source_is_managed_elsewhere(
+    hass: HomeAssistant, entry: MockConfigEntry, source: TempSource
+) -> None:
+    unit = FakeUnit(temp_source=source)
+    report(hass, 20)
+    controller = RemoteTempFeeder(
+        hass,
+        entry,
+        unit,  # type: ignore[arg-type]
+        SourceRecords(hass, entry.entry_id),
+        entity_id=SENSOR,
+        interval=20,
+        manage_source=False,
+        stale_after=300,
+        lost_after=600,
+    )
+    controller.async_start()
+    await settle(hass)
+    assert unit.sent == ([InjectRoomTemp(20.0)] if source is TempSource.API else [])
+    await controller.async_stop()
+    assert unit.data.temp_source is source
+
+
+async def test_feeder_does_not_switch_to_a_stale_sensor(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, feeder: tuple[FakeUnit, RemoteTempFeeder]
+) -> None:
+    unit, controller = feeder
+    freezer.tick(1900)
+    controller.async_start()
+    await settle(hass)
+    assert unit.sent == []
+    await controller.async_stop()
+
+
+@pytest.mark.parametrize(
+    ("value", "unit", "celsius"),
+    [
+        ("20.5", "°C", 20.5),
+        ("20.5", None, 20.5),
+        ("68", "°F", 20),
+        ("293.15", "K", 20),
+        ("50", "%", None),
+        ("unavailable", "°C", None),
+        ("unknown", "°C", None),
+        ("warm", "°C", None),
+        ("inf", "°C", None),
+    ],
+)
+def test_sensor_reading_in_celsius(value: str, unit: str | None, celsius: float | None) -> None:
+    attributes = {} if unit is None else {"unit_of_measurement": unit}
+    reading = state_celsius(State(SENSOR, value, attributes))
+    assert reading == (celsius if celsius is None else pytest.approx(celsius))
+    assert state_celsius(None) is None
+
+
+@pytest.mark.parametrize(
+    ("gaps", "limit"),
+    [
+        ([60, 60, 400, 60, 60], 600),  # 1.5 times the longest gap
+        ([10] * 5, 300),  # never below five minutes
+        ([3000] * 5, 1800),  # nor above thirty
+        ([400] * 4, 1800),  # too few reports to tell
+        ([240] * 5 + [None, 1000, 240], 360),  # an outage is not a reporting gap
+    ],
+)
+async def test_stale_limit_follows_how_often_the_sensor_reports(
+    recorder_mock: Recorder,
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    entry: MockConfigEntry,
+    gaps: list[float | None],
+    limit: float,
+) -> None:
+    for index, gap in enumerate([0, *gaps]):
+        freezer.tick(gap or 0)
+        report(hass, "unavailable" if gap is None else 20 + index / 10)
+        await hass.async_block_till_done()
+    await async_wait_recording_done(hass)
+    gap = await async_longest_report_gap(hass, SENSOR)
+    assert auto_stale_after(gap) == pytest.approx(limit)
+
+
+async def test_unreadable_history_keeps_the_longest_limit(
+    recorder_mock: Recorder, hass: HomeAssistant
+) -> None:
+    with patch(
+        "homeassistant.components.recorder.history.state_changes_during_period",
+        side_effect=RuntimeError,
+    ):
+        assert await async_longest_report_gap(hass, SENSOR) is None
+
+
+@pytest.mark.parametrize(
+    ("source", "error", "sent"),
+    [
+        (TempSource.API, None, 1),
+        (TempSource.API, HomeAssistantError("no answer"), 2),  # tried again
+        (TempSource.API, ServiceValidationError("no"), 1),  # trying again would not help
+        (TempSource.SENSOR0, None, 0),  # already changed by someone else
+    ],
+)
+async def test_leftover_source_is_restored(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+    source: TempSource,
+    error: HomeAssistantError | None,
+    sent: int,
+) -> None:
+    unit = FakeUnit(temp_source=source)
+    unit.error = error
+    records = SourceRecords(hass, entry.entry_id)
+    await records.async_set(SERIAL, TempSource.RETURNAIR)
+
+    async def recover(_seconds: float) -> None:
+        unit.error = None
+
+    with patch("custom_components.ha_kumo_ws.remote_temp.asyncio.sleep", recover):
+        await async_restore_source(unit, records)  # type: ignore[arg-type]
+    assert unit.sent == [SetTempSource(TempSource.RETURNAIR)] * sent
+    assert not records.pending(SERIAL)
+    assert ("Could not restore" in caplog.text) is (error is not None)
 
 
 async def test_feeder_stop_cancels_the_lost_sensor_timer(
