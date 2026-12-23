@@ -17,7 +17,7 @@ from custom_components.ha_kumo_ws.cn105_task import Cn105Poller
 from custom_components.ha_kumo_ws.const import DOMAIN
 from custom_components.ha_kumo_ws.coordinator import KumoDeviceCoordinator
 from custom_components.ha_kumo_ws.pykumo2.domain.enums import HvacMode, TempSource
-from custom_components.ha_kumo_ws.pykumo2.errors import AuthenticationError
+from custom_components.ha_kumo_ws.pykumo2.errors import AuthenticationError, LocalAuthError
 from custom_components.ha_kumo_ws.remote_steer import SetpointSteerer, SteerRecords
 from custom_components.ha_kumo_ws.remote_temp import RemoteTempFeeder, SourceRecords
 from custom_components.ha_kumo_ws.smart_control import ParkRecords, SmartController
@@ -349,14 +349,74 @@ async def test_cloud_outage_without_stored_units_retries(
     assert (await setup()).state is ConfigEntryState.SETUP_RETRY
 
 
-async def test_rejected_login_asks_to_sign_in_only_if_a_unit_needs_the_cloud(
+def _asks_to_sign_in(hass: HomeAssistant) -> bool:
+    flows = hass.config_entries.flow.async_progress()
+    return [flow["context"]["source"] for flow in flows] == ["reauth"]
+
+
+def _login_repair(hass: HomeAssistant) -> ir.IssueEntry | None:
+    return ir.async_get(hass).async_get_issue(DOMAIN, f"cloud_auth_failed_{ENTRY_ID}")
+
+
+@pytest.mark.parametrize("mode", ["auto", "local_only"])
+async def test_local_units_start_with_a_rejected_login(
+    hass: HomeAssistant, setup: Setup, adapters: dict[str, FakeAdapter], mode: str
+) -> None:
+    entry = await setup(OFFICE, BEDROOM, password="wrong", connection_mode=mode)
+    assert entry.state is ConfigEntryState.LOADED
+    assert not _asks_to_sign_in(hass) and _login_repair(hass)
+    climates = hass.states.async_all("climate")
+    assert [state.state for state in climates] == ["heat", "heat"]
+    await hass.services.async_call(
+        "climate",
+        "set_temperature",
+        {"entity_id": climates[0].entity_id, "temperature": 23},
+        blocking=True,
+    )
+    assert [adapter.sent for adapter in adapters.values() if adapter.sent] == [[{"spHeat": 23.0}]]
+
+    flow: Any = await entry.start_reconfigure_flow(hass)
+    await hass.config_entries.flow.async_configure(
+        flow["flow_id"], {"username": USER, "password": PASSWORD}
+    )
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED and not _login_repair(hass)
+
+
+@pytest.mark.parametrize(
+    ("local", "mode"),
+    [((), "auto"), ((OFFICE, BEDROOM), "cloud_only")],
+    ids=["no units", "cloud only"],
+)
+async def test_rejected_login_asks_to_sign_in_when_the_cloud_is_needed(
+    hass: HomeAssistant, setup: Setup, local: tuple[str, ...], mode: str
+) -> None:
+    entry = await setup(*local, password="wrong", connection_mode=mode)
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert _asks_to_sign_in(hass) and not _login_repair(hass)
+
+
+async def test_rejected_login_asks_to_sign_in_for_a_unit_without_local_credentials(
     hass: HomeAssistant, setup: Setup
 ) -> None:
-    entry = await setup(password="wrong")
+    entry = await setup(OFFICE)  # the bedroom is remembered from the account
+    data = {k: v for k, v in entry.data.items() if k != "refresh_token"}
+    hass.config_entries.async_update_entry(entry, data={**data, "password": "wrong"})
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
     assert entry.state is ConfigEntryState.SETUP_ERROR
-    assert [flow["context"]["source"] for flow in hass.config_entries.flow.async_progress()] == [
-        "reauth"
-    ]
+    assert _asks_to_sign_in(hass)
+
+
+async def test_rejected_login_asks_to_sign_in_once_an_adapter_refuses_its_credentials(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, setup: Setup
+) -> None:
+    with patch.object(FakeAdapter, "retrieve", side_effect=LocalAuthError("no")):
+        entry = await setup(OFFICE, password="wrong")
+        assert entry.state is ConfigEntryState.LOADED
+        for _ in range(4):
+            await _pass(hass, freezer, 61)
+    assert _asks_to_sign_in(hass)
 
 
 async def test_daily_refresh_adds_and_renames_units(
@@ -377,10 +437,9 @@ async def test_rejected_login_during_refresh_raises_a_repair(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory, setup: Setup
 ) -> None:
     await setup(OFFICE)
-    issue = (DOMAIN, f"cloud_auth_failed_{ENTRY_ID}")
     zones = f"{PACKAGE}.adapters.CloudInventory.async_zones"
     with patch(zones, AsyncMock(side_effect=AuthenticationError("no"))):
         await _pass(hass, freezer, DAY)
-    assert ir.async_get(hass).async_get_issue(*issue)
+    assert _login_repair(hass)
     await _pass(hass, freezer, DAY)
-    assert not ir.async_get(hass).async_get_issue(*issue)
+    assert not _login_repair(hass)
