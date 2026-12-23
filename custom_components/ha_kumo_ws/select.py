@@ -46,7 +46,9 @@ class KumoTempSourceSelect(KumoLocalEntity, SelectEntity):
     @property
     def _api_mapped(self) -> bool:
         coordinator = self.coordinator
-        return bool(coordinator.hub.remote_temp_mapping(coordinator.serial).get(CONF_RT_ENTITY))
+        return bool(
+            coordinator.hub.services.remote_temp_mapping(coordinator.serial).get(CONF_RT_ENTITY)
+        )
 
     @property
     def current_option(self) -> str | None:

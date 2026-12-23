@@ -33,7 +33,9 @@ def _device(hass: HomeAssistant, entry: MockConfigEntry, identifier: str) -> dr.
     return dr.async_get(hass).async_get_device_by_identifier((DOMAIN, identifier), entry.entry_id)
 
 
-async def _delete(hass: HomeAssistant, hass_ws_client: Any, device: dr.DeviceEntry | None) -> bool:
+async def delete_device(
+    hass: HomeAssistant, hass_ws_client: Any, device: dr.DeviceEntry | None
+) -> bool:
     """Press Delete on the device page."""
     assert device is not None
     assert await async_setup_component(hass, "config", {})
@@ -50,29 +52,44 @@ async def test_listed_unit_and_hub_cannot_be_deleted(
     hass: HomeAssistant, entry: MockConfigEntry, hass_ws_client: Any
 ) -> None:
     for identifier in (BEDROOM, f"{entry.entry_id}_hub"):
-        assert not await _delete(hass, hass_ws_client, _device(hass, entry, identifier))
+        assert not await delete_device(hass, hass_ws_client, _device(hass, entry, identifier))
         assert _device(hass, entry, identifier) is not None
     assert BEDROOM in entry.runtime_data.coordinators
 
 
 async def test_unit_that_left_the_account_can_be_deleted(
-    hass: HomeAssistant, entry: MockConfigEntry, kumo: FakeKumo, hass_ws_client: Any
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    kumo: FakeKumo,
+    hass_ws_client: Any,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     hub = entry.runtime_data
-    assert BEDROOM in hub.steerers and BEDROOM in hub.controllers
+    assert BEDROOM in hub.services.steerers and BEDROOM in hub.services.controllers
     del kumo.units[BEDROOM]
     await hub.async_refresh_inventory()
     kumo.commands.clear()
+    # Steering has moved the setpoint, which stopping would normally undo.
+    record = hub.services.steer_records.record(BEDROOM)
+    record.targets["heat"], record.written["heat"] = 19.0, 21.0
 
-    assert await _delete(hass, hass_ws_client, _device(hass, entry, BEDROOM))
+    assert await delete_device(hass, hass_ws_client, _device(hass, entry, BEDROOM))
 
     assert _device(hass, entry, BEDROOM) is None
     entities = er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
     assert not [e for e in entities if BEDROOM in e.unique_id]
-    for owned in (hub.devices, hub.links, hub.coordinators, hub.steerers, hub.controllers):
+    services = hub.services
+    for owned in (
+        hub.devices,
+        hub.links,
+        hub.coordinators,
+        services.steerers,
+        services.controllers,
+    ):
         assert BEDROOM not in owned
-    assert hub.steer_records.get(BEDROOM) is None
+    assert services.steer_records.get(BEDROOM) is None
     assert kumo.commands == []  # nothing is sent to a unit that is gone
+    assert "Could not restore" not in caplog.text
 
     # The other unit keeps running.
     assert OFFICE in hub.coordinators
@@ -85,7 +102,7 @@ async def test_deleted_unit_comes_back_when_listed_again(
     hub = entry.runtime_data
     name = kumo.units.pop(BEDROOM)
     await hub.async_refresh_inventory()
-    assert await _delete(hass, hass_ws_client, _device(hass, entry, BEDROOM))
+    assert await delete_device(hass, hass_ws_client, _device(hass, entry, BEDROOM))
 
     kumo.units[BEDROOM] = name
     await hub.async_refresh_inventory()
@@ -99,7 +116,7 @@ async def test_cloud_outage_does_not_make_units_deletable(
 ) -> None:
     kumo.down = True
     await entry.runtime_data.async_refresh_inventory()
-    assert not await _delete(hass, hass_ws_client, _device(hass, entry, BEDROOM))
+    assert not await delete_device(hass, hass_ws_client, _device(hass, entry, BEDROOM))
 
 
 async def test_unit_that_answers_locally_cannot_be_deleted(
@@ -109,7 +126,7 @@ async def test_unit_that_answers_locally_cannot_be_deleted(
     del kumo.units[BEDROOM]
     await hub.async_refresh_inventory()
     with patch.object(hub.links[BEDROOM], "_state", LinkState.LOCAL_OK):
-        assert not await _delete(hass, hass_ws_client, _device(hass, entry, BEDROOM))
+        assert not await delete_device(hass, hass_ws_client, _device(hass, entry, BEDROOM))
 
 
 async def test_diagnostics_hide_identifiers_and_keep_call_counts(

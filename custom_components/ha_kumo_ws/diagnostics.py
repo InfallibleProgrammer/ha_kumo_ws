@@ -60,8 +60,8 @@ async def async_get_config_entry_diagnostics(
     for index, (serial, coordinator) in enumerate(sorted(hub.coordinators.items())):
         link = coordinator.link
         creds = hub.credentials.get(serial) if hub.credentials is not None else None
-        controller = hub.controllers.get(serial)
-        steerer = hub.steerers.get(serial)
+        controller = hub.services.controllers.get(serial)
+        steerer = hub.services.steerers.get(serial)
         devices.append(
             {
                 "device": f"device_{index}",
