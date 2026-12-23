@@ -17,10 +17,21 @@ from custom_components.ha_kumo_ws.const import DOMAIN
 from custom_components.ha_kumo_ws.pykumo2.credentials.models import Secret, UnitCredentials
 from custom_components.ha_kumo_ws.pykumo2.credentials.provider import FetchResult
 from custom_components.ha_kumo_ws.pykumo2.errors import CloudError
-from custom_components.ha_kumo_ws.storage import async_load_service, async_save_units
+from custom_components.ha_kumo_ws.storage import async_load_service, async_save_units, storage_key
 
 from .conftest import PACKAGE, LoadEntry
-from .kumo import BEDROOM, CRYPTO, LOCAL_PASSWORD, OFFICE, PASSWORD, SITE, USER, FakeKumo, jwt
+from .kumo import (
+    BEDROOM,
+    CRYPTO,
+    LOCAL_PASSWORD,
+    OFFICE,
+    PASSWORD,
+    SITE,
+    USER,
+    FakeAdapter,
+    FakeKumo,
+    jwt,
+)
 
 LOGIN = {"username": USER, "password": PASSWORD}
 MAC = "00:11:22:33:44:55"
@@ -360,3 +371,89 @@ async def test_dhcp_updates_a_known_unit(hass: HomeAssistant, kumo: FakeKumo) ->
 async def test_dhcp_ignores_other_devices(hass: HomeAssistant, load_entry: LoadEntry) -> None:
     await load_entry()
     assert await _dhcp(hass, "aa:bb:cc:dd:ee:ff") == "not_kumo_device"
+
+
+async def test_dhcp_reaches_a_running_entry(
+    hass: HomeAssistant, adapters: dict[str, FakeAdapter]
+) -> None:
+    await async_save_units(hass, USER, [_unit(mac=MAC, address="192.0.2.10")])
+    entry = _entry(hass, "local_backup")
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    assert await _dhcp(hass, MAC) == "already_configured"
+    await hass.async_block_till_done()
+    assert adapters[OFFICE].address == "192.0.2.99"
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_dhcp_skips_entries_without_that_unit(
+    hass: HomeAssistant, kumo: FakeKumo, hass_storage: dict[str, Any]
+) -> None:
+    _entry(hass, "local_backup")
+    await async_save_units(hass, USER, [_unit(mac="00:00:00:00:00:01")])
+    MockConfigEntry(
+        domain=DOMAIN, version=2, unique_id="cloud", data={"setup_method": "cloud_ws"}
+    ).add_to_hass(hass)
+    other = MockConfigEntry(
+        domain=DOMAIN, version=2, unique_id="other", data={"setup_method": "local_backup"}
+    )
+    other.add_to_hass(hass)
+    key = storage_key("other")
+    hass_storage[key] = {"version": 1, "key": key, "data": {"units": "broken", "version": 99}}
+    assert await _dhcp(hass, MAC) == "not_kumo_device"
+
+
+async def test_setup_continues_when_units_cannot_be_listed(
+    hass: HomeAssistant, kumo: FakeKumo
+) -> None:
+    result = await _next(hass, await _start(hass, "cloud_ws"), **LOGIN)
+    with patch(f"{PACKAGE}.adapters.CloudInventory.async_list_units", side_effect=RuntimeError):
+        result = await _next(hass, result, site_ids=[SITE])
+    assert result["step_id"] == "smart_control"
+
+
+async def test_unexpected_fetch_error_can_be_retried(
+    hass: HomeAssistant, kumo: FakeKumo, fetched: AsyncMock
+) -> None:
+    fetched.side_effect = RuntimeError
+    result = await _fetch(hass)
+    assert result["step_id"] == "fetch_result"
+    assert result["errors"] == {"base": "credential_fetch_failed"}
+
+
+async def test_password_is_kept_without_a_refresh_token(
+    hass: HomeAssistant, kumo: FakeKumo, no_setup: AsyncMock
+) -> None:
+    kumo.gives_refresh_token = False
+    entry = _entry(hass, "cloud_ws", username=USER, password="old", site_ids=[SITE])
+    result = await entry.start_reauth_flow(hass)
+    result = await _next(hass, result, password=PASSWORD)
+    assert result["reason"] == "reauth_successful"
+    assert entry.data["password"] == PASSWORD and "refresh_token" not in entry.data
+
+
+async def test_long_list_of_skipped_units_is_shortened(
+    hass: HomeAssistant, discovered: AsyncMock
+) -> None:
+    backup = json.loads(_backup(OFFICE))
+    backup["units"] += [{"serial": f"BAD{i}"} for i in range(12)]
+    result = await _start(hass, "import_backup")
+    result = await _next(hass, result, backup=json.dumps(backup))
+    assert result["description_placeholders"]["skipped"].endswith("(+2)")
+
+
+async def test_setup_can_continue_with_the_units_that_were_fetched(
+    hass: HomeAssistant, kumo: FakeKumo, fetched: AsyncMock, discovered: AsyncMock
+) -> None:
+    fetched.return_value = FetchResult(units=[_unit()], missing={BEDROOM: "no_password"})
+    result = await _next(hass, await _fetch(hass), action="continue")
+    assert result["step_id"] == "confirm_addresses"
+    assert OFFICE in result["description_placeholders"]["units"]
+
+
+async def test_cn105_is_not_offered_without_usable_credentials(
+    hass: HomeAssistant, kumo: FakeKumo, fetched: AsyncMock, discovered: AsyncMock
+) -> None:
+    broken = UnitCredentials(OFFICE, Secret("not base64!"), Secret("zz"))
+    fetched.return_value = FetchResult(units=[broken])
+    result = await _next(hass, await _fetch(hass))
+    assert result["step_id"] == "remote_sensors"

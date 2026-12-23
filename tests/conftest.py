@@ -14,10 +14,12 @@ from homeassistant.core import HomeAssistant
 from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.ha_kumo_ws.const import DOMAIN
+from custom_components.ha_kumo_ws.pykumo2.credentials.models import UnitCredentials
 
-from .kumo import SITE, USER, FakeKumo, jwt
+from .kumo import SITE, USER, FakeAdapter, FakeKumo, jwt
 
 PACKAGE = "custom_components.ha_kumo_ws"
+PASSWORDS = f"{PACKAGE}.pykumo2.cloud.socket.CloudSocketSession.request_adapter_status"
 
 type LoadEntry = Callable[..., Awaitable[MockConfigEntry]]
 
@@ -35,6 +37,24 @@ def kumo(enable_custom_integrations: None) -> Iterator[FakeKumo]:
         patch(f"{socket}.release", AsyncMock()),
     ):
         yield fake
+
+
+@pytest.fixture
+def adapters(kumo: FakeKumo) -> Iterator[dict[str, FakeAdapter]]:
+    """The local adapters the hub connected to, by serial."""
+    made: dict[str, FakeAdapter] = {}
+
+    def connect(address: str, creds: UnitCredentials) -> FakeAdapter:
+        made[creds.serial] = FakeAdapter(address, creds)
+        return made[creds.serial]
+
+    with (
+        patch(f"{PACKAGE}.hub._local_client", connect),
+        patch(f"{PACKAGE}.hub.SignedProber.probe", AsyncMock(return_value=True)),
+        patch(f"{PACKAGE}.adapters.discovery.fingerprint_scan", AsyncMock(return_value=[])),
+        patch(PASSWORDS, AsyncMock(return_value={})),
+    ):
+        yield made
 
 
 @pytest.fixture
