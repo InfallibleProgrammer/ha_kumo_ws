@@ -20,7 +20,7 @@ from .const import (
 )
 from .coordinator import KumoDeviceCoordinator
 from .pykumo2.domain.state import DeviceState
-from .remote_steer import SetpointSteerer, SteerOptions, SteerRecords, async_restore_targets
+from .remote_steer import SetpointSteerer, async_restore_targets
 from .remote_temp import (
     RemoteTempFeeder,
     SourceRecords,
@@ -28,6 +28,8 @@ from .remote_temp import (
     default_stale_after,
 )
 from .smart_control import ControlOptions, ParkRecords, SmartController, async_release
+from .steer_model import SteerOptions
+from .steer_records import SteerRecords
 
 if TYPE_CHECKING:
     from .hub import KumoHub

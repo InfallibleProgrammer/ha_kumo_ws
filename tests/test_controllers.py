@@ -19,9 +19,11 @@ from custom_components.ha_kumo_ws.pykumo2.domain.commands import (
     SetTempSource,
 )
 from custom_components.ha_kumo_ws.pykumo2.domain.enums import FanSpeed, HvacMode, TempSource
-from custom_components.ha_kumo_ws.remote_steer import SetpointSteerer, SteerOptions, SteerRecords
+from custom_components.ha_kumo_ws.remote_steer import SetpointSteerer
 from custom_components.ha_kumo_ws.remote_temp import RemoteTempFeeder, SourceRecords
 from custom_components.ha_kumo_ws.smart_control import ControlOptions, ParkRecords, SmartController
+from custom_components.ha_kumo_ws.steer_model import SteerOptions
+from custom_components.ha_kumo_ws.steer_records import SteerRecords
 
 from .unit import SENSOR, SERIAL, FakeUnit, report, settle, wait
 

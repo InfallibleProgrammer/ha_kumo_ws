@@ -18,9 +18,10 @@ from custom_components.ha_kumo_ws.const import DOMAIN
 from custom_components.ha_kumo_ws.coordinator import KumoDeviceCoordinator
 from custom_components.ha_kumo_ws.pykumo2.domain.enums import HvacMode, TempSource
 from custom_components.ha_kumo_ws.pykumo2.errors import AuthenticationError, LocalAuthError
-from custom_components.ha_kumo_ws.remote_steer import SetpointSteerer, SteerRecords
+from custom_components.ha_kumo_ws.remote_steer import SetpointSteerer
 from custom_components.ha_kumo_ws.remote_temp import RemoteTempFeeder, SourceRecords
 from custom_components.ha_kumo_ws.smart_control import ParkRecords, SmartController
+from custom_components.ha_kumo_ws.steer_records import SteerRecords
 from custom_components.ha_kumo_ws.storage import async_save_units
 
 from .conftest import PACKAGE, PASSWORDS

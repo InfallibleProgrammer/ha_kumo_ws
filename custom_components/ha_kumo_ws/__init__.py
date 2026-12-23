@@ -23,10 +23,10 @@ from .const import (
 )
 from .hub import KumoConfigEntry, KumoHub
 from .pykumo2.errors import AuthenticationError, KumoError
-from .remote_steer import async_remove_records as async_remove_steer_records
 from .remote_temp import async_remove_sources
 from .repairs import async_setup_repairs
 from .smart_control import async_remove_records
+from .steer_records import async_remove_records as async_remove_steer_records
 from .storage import async_remove_store
 
 RETIRED_BINARY_SENSORS = ("_defrost", "_standby")
