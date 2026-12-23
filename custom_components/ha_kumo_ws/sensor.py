@@ -267,6 +267,43 @@ HUB_SENSORS: tuple[HubSensorDescription, ...] = (
 )
 
 
+def _applies(description: KumoSensorDescription, coordinator: KumoDeviceCoordinator) -> bool:
+    """The unit has this sensor now; a dynamic one needs a first value."""
+    hub = coordinator.hub
+    if description.local_only and not hub.local_capable:
+        return False
+    if description.key in CN105_ENTITY_CODES and not hub.cn105_provides(description.key):
+        return False
+    if description.steered and coordinator.serial not in hub.services.steerers:
+        return False
+    return not description.dynamic or description.value_fn(coordinator) is not None
+
+
+def _unit_sensor(
+    coordinator: KumoDeviceCoordinator, description: KumoSensorDescription
+) -> SensorEntity:
+    if description.local_link:
+        return KumoLocalSensor(coordinator, description)
+    if description.steered:
+        return KumoSteerSensor(coordinator, description)
+    return KumoSensor(coordinator, description)
+
+
+def _new_sensors(coordinator: KumoDeviceCoordinator, added: set[str]) -> list[SensorEntity]:
+    """Sensors the unit has that are not in added yet; adds their keys to it."""
+    new: list[SensorEntity] = []
+    for description in UNIT_SENSORS:
+        if description.key not in added and _applies(description, coordinator):
+            added.add(description.key)
+            new.append(_unit_sensor(coordinator, description))
+    for sensor in coordinator.data.sensors:
+        key = f"sensor_{sensor.uuid}"
+        if sensor.uuid and key not in added:
+            added.add(key)
+            new.extend(KumoWirelessSensor(coordinator, sensor, d) for d in WIRELESS_SENSORS)
+    return new
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: KumoConfigEntry,
@@ -283,34 +320,7 @@ async def async_setup_entry(
 
         @callback
         def _discover() -> None:
-            new: list[SensorEntity] = []
-            for description in UNIT_SENSORS:
-                if description.key in added or (description.local_only and not hub.local_capable):
-                    continue
-                if description.key in CN105_ENTITY_CODES and not hub.cn105_provides(
-                    description.key
-                ):
-                    continue
-                if description.steered and coordinator.serial not in hub.services.steerers:
-                    continue
-                if description.dynamic and description.value_fn(coordinator) is None:
-                    continue
-                added.add(description.key)
-                cls: type[KumoSensor] = KumoSensor
-                if description.local_link:
-                    cls = KumoLocalSensor
-                elif description.steered:
-                    cls = KumoSteerSensor
-                new.append(cls(coordinator, description))
-            for sensor in coordinator.data.sensors:
-                if not sensor.uuid or f"sensor_{sensor.uuid}" in added:
-                    continue
-                added.add(f"sensor_{sensor.uuid}")
-                new.extend(
-                    KumoWirelessSensor(coordinator, sensor, description)
-                    for description in WIRELESS_SENSORS
-                )
-            if new:
+            if new := _new_sensors(coordinator, added):
                 async_add_entities(new)
 
         _discover()

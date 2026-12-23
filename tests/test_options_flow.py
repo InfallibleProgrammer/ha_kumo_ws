@@ -1,19 +1,23 @@
 """The Configure menu."""
 
 import asyncio
+import json
 from collections.abc import AsyncIterator, Iterator
+from datetime import timedelta
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from freezegun.api import FrozenDateTimeFactory
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType, InvalidData
 from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from custom_components.ha_kumo_ws.const import DOMAIN
 from custom_components.ha_kumo_ws.pykumo2.credentials.models import Secret, UnitCredentials
+from custom_components.ha_kumo_ws.pykumo2.errors import LocalAuthError
 from custom_components.ha_kumo_ws.storage import async_load_service, async_save_units
 
 from .conftest import PACKAGE, PASSWORDS, LoadEntry, suggested
@@ -31,6 +35,7 @@ from .kumo import (
 )
 
 LOCAL = "local:test"
+NEW_PASSWORD = "c2VjcmV0LWI="
 DISCOVERY = f"{PACKAGE}.adapters.discovery"
 OFFICE_LABEL = f"Office ({OFFICE})"
 
@@ -392,18 +397,72 @@ async def test_export_marks_pinned_addresses(hass: HomeAssistant, local: MockCon
     assert "192.0.2.50 (pinned)" in result["description_placeholders"]["units"]
 
 
+async def _import(
+    hass: HomeAssistant, entry: MockConfigEntry, serial: str, password: str = LOCAL_PASSWORD
+) -> Any:
+    result = await _open(hass, entry, "credentials", "import_credentials")
+    unit = {"serial": serial, "password": password, "cryptoSerial": CRYPTO, "label": "Attic"}
+    result = await _next(hass, result, backup=json.dumps({serial: unit}))
+    await _next(hass, result)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    return result["description_placeholders"]
+
+
 async def test_import_connects_a_running_unit(
     hass: HomeAssistant, mixed: MockConfigEntry, adapters: dict[str, FakeAdapter]
 ) -> None:
     """The hub picks imported credentials up itself; the entry isn't reloaded."""
     office = adapters[OFFICE]
-    result = await _open(hass, mixed, "credentials", "import_credentials")
-    table = (
-        f'{{"{BEDROOM}": {{"serial": "{BEDROOM}", "password": "{LOCAL_PASSWORD}",'
-        f' "cryptoSerial": "{CRYPTO}"}}}}'
-    )
-    await _next(hass, await _next(hass, result, backup=table))
+    assert (await _import(hass, mixed, BEDROOM))["added"] == BEDROOM
     assert set(adapters) == {OFFICE, BEDROOM} and adapters[OFFICE] is office
+
+    bedroom = adapters[BEDROOM]
+    assert (await _import(hass, mixed, BEDROOM, NEW_PASSWORD))["updated"] == BEDROOM
+    assert adapters[BEDROOM] is bedroom  # the same connection, with the new password
+    assert bedroom.credentials.password_b64.reveal() == NEW_PASSWORD
+
+
+@pytest.fixture
+def wants_new_password() -> Iterator[None]:
+    """Adapters refuse every password except the new one."""
+    real = FakeAdapter.retrieve
+
+    async def retrieve(self: FakeAdapter, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        if self.credentials.password_b64.reveal() != NEW_PASSWORD:
+            raise LocalAuthError("no")
+        return await real(self, *args, **kwargs)
+
+    with patch.object(FakeAdapter, "retrieve", retrieve):
+        yield
+
+
+async def test_import_tries_a_unit_that_refused_its_credentials_at_once(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    wants_new_password: None,
+    mixed: MockConfigEntry,
+    adapters: dict[str, FakeAdapter],
+) -> None:
+    for _ in range(2):
+        freezer.tick(timedelta(seconds=61))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+    link = hass.states.get("sensor.office_link_state")
+    assert link is not None and link.state == "auth_stale"
+    requests = adapters[OFFICE].requests
+    requests.clear()
+    await _import(hass, mixed, OFFICE, NEW_PASSWORD)
+    assert len(requests) == 1  # without waiting for a poll
+
+
+async def test_import_adds_a_unit_that_is_not_in_the_account(
+    hass: HomeAssistant, mixed: MockConfigEntry, adapters: dict[str, FakeAdapter]
+) -> None:
+    await _import(hass, mixed, "SERIAL-ATTIC")
+    assert "SERIAL-ATTIC" in adapters
+    climate = hass.states.get("climate.attic")
+    assert climate is not None and climate.state == "heat"
+    assert hass.states.get("sensor.attic_active_connection") is not None
 
 
 async def test_cloud_refresh(

@@ -83,7 +83,8 @@ class LocalCodec:
                 return all(self.supports(sub) for sub in commands)
         return True
 
-    def encode(self, cmd: Command, state: DeviceState, caps: Capabilities) -> list[bytes]:
+    # One case per command; splitting it up would hide that.
+    def encode(self, cmd: Command, state: DeviceState, caps: Capabilities) -> list[bytes]:  # noqa: C901, PLR0912
         """Request bodies for cmd, one key per body."""
         match cmd:
             case SetPower(on=False) | SetMode(mode=HvacMode.OFF):

@@ -185,7 +185,8 @@ class CloudCodec:
         return serial, values
 
 
-def _send_commands(cmd: Command, state: DeviceState) -> dict[str, Any]:
+# One case per command; splitting it up would hide that.
+def _send_commands(cmd: Command, state: DeviceState) -> dict[str, Any]:  # noqa: C901
     match cmd:
         case SetPower(on=False) | SetMode(mode=HvacMode.OFF):
             return {"power": 0, "operationMode": "off"}

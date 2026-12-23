@@ -532,33 +532,43 @@ class KumoHub:
         assert self.credentials is not None and self.local is not None
         for serial in serials:
             unit = self.credentials.get(serial)
-            if unit is None or not unit.has_secrets:
-                continue
-            pair, address = _pair(unit), unit.address
-            known = self._known.get(serial)
-            if known is None or not self.local.has_unit(serial):
-                self.local.add_unit(serial, unit)
-                creds_changed, address_changed = True, False
-                self.services.async_local_route_added(serial)
-            else:
-                creds_changed, address_changed = known[0] != pair, known[1] != address
-                if creds_changed:
-                    self.local.update_credentials(serial, unit)
-                if address_changed:
-                    self.local.update_address(serial, address)
-            self._known[serial] = (pair, address)
-            link = self.links.get(serial)
-            if link is None:
-                if serial not in self.devices:
-                    self.async_spawn(
-                        self._async_add_new_device(self.inventory.stored_device(serial), {}),
-                        f"{serial} add",
-                    )
-                continue
-            if creds_changed:
-                self.async_spawn(link.async_on_credentials_changed(), f"{serial} credentials")
-            elif address_changed:
-                self.async_spawn(link.async_on_address_changed(), f"{serial} address")
+            if unit is not None and unit.has_secrets:
+                self._apply_credentials(self.local, serial, unit)
+
+    @callback
+    def _apply_credentials(self, local: LocalTransport, serial: str, unit: UnitCredentials) -> None:
+        """Hand a unit's stored credentials to its connection, or add the unit."""
+        creds_changed, address_changed = self._update_local(local, serial, unit)
+        link = self.links.get(serial)
+        if link is None:
+            if serial not in self.devices:
+                self.async_spawn(
+                    self._async_add_new_device(self.inventory.stored_device(serial), {}),
+                    f"{serial} add",
+                )
+        elif creds_changed:
+            self.async_spawn(link.async_on_credentials_changed(), f"{serial} credentials")
+        elif address_changed:
+            self.async_spawn(link.async_on_address_changed(), f"{serial} address")
+
+    @callback
+    def _update_local(
+        self, local: LocalTransport, serial: str, unit: UnitCredentials
+    ) -> tuple[bool, bool]:
+        """Update the local client; returns whether the credentials and the address changed."""
+        pair, address = _pair(unit), unit.address
+        known = self._known.get(serial)
+        self._known[serial] = (pair, address)
+        if known is None or not local.has_unit(serial):
+            local.add_unit(serial, unit)
+            self.services.async_local_route_added(serial)
+            return True, False
+        creds_changed, address_changed = known[0] != pair, known[1] != address
+        if creds_changed:
+            local.update_credentials(serial, unit)
+        if address_changed:
+            local.update_address(serial, address)
+        return creds_changed, address_changed
 
     def serial_for_mac(self, mac: str) -> str | None:
         """Serial of the unit or device with this MAC, if it belongs to this entry."""

@@ -100,15 +100,18 @@ class FakeAdapter:
 
     def __init__(self, address: str, creds: UnitCredentials) -> None:
         self.address = address
+        self.credentials = creds
         self.sent: list[dict[str, Any]] = []
         self.requests: list[str] = []
         self.status = dict(self.DEFAULTS)
+        self.sensors: dict[str, dict[str, Any]] = {}  # paired wireless sensors by slot
 
     def set_address(self, address: str) -> None:
         self.address = address
 
     def set_credentials(self, creds: UnitCredentials) -> None:
         """Any credentials work."""
+        self.credentials = creds
 
     @asynccontextmanager
     async def cycle(self) -> AsyncIterator[None]:
@@ -127,6 +130,8 @@ class FakeAdapter:
     async def retrieve(self, path: Sequence[str], *_args: Any, **_kwargs: Any) -> dict[str, Any]:
         nodes = {"status": self.status, "profile": {"hasModeHeat": True, "numberOfFanSpeeds": 5}}
         node: Any = dict(nodes.get(path[-1], {})) if path[0] == "indoorUnit" else {}
+        if path[0] == "sensors":
+            node = dict(self.sensors.get(path[1], {}))
         for key in reversed(path):
             node = {key: node}
         return {"r": node}
