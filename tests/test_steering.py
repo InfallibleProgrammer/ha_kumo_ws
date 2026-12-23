@@ -46,9 +46,14 @@ def records(hass: HomeAssistant, entry: MockConfigEntry) -> SteerRecords:
 
 @pytest.fixture
 def start(
-    hass: HomeAssistant, entry: MockConfigEntry, unit: FakeUnit, records: SteerRecords
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    unit: FakeUnit,
+    records: SteerRecords,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> Start:
     """Start steering with the room at 20, optionally with an offset it already learned."""
+    monkeypatch.setattr(remote_steer, "SEED_DELAY_S", 0)  # has its own tests below
 
     async def _start(
         bias: float | None = None, stale_after: float | None = 600, **options: Any
@@ -71,6 +76,42 @@ def start(
         return steerer
 
     return _start
+
+
+# --- the first target ---------------------------------------------------------------------
+
+
+async def test_first_target_is_not_taken_from_an_old_answer(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    unit: FakeUnit,
+    start: Start,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(remote_steer, "SEED_DELAY_S", 30)
+    steerer = await start(bias=2.0)  # the cloud still answers 21
+    unit.update(sp_heat=23.0)  # and now the current value
+    await wait(hass, freezer, 20)
+    assert unit.sent == []
+    assert steerer.targets[0] is None
+    await wait(hass, freezer, 11)
+    assert steerer.targets[0] == 23
+    assert unit.sent == [SetSetpoints(heat=25.0)]
+
+
+async def test_target_set_right_after_starting_is_used_at_once(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    unit: FakeUnit,
+    start: Start,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(remote_steer, "SEED_DELAY_S", 30)
+    steerer = await start(bias=2.0)
+    await steerer.async_set_targets(heat=19.0)
+    assert unit.sent == [SetSetpoints(heat=21.0)]
+    await wait(hass, freezer, 31)
+    assert steerer.targets[0] == 19
 
 
 # --- learning -----------------------------------------------------------------------------

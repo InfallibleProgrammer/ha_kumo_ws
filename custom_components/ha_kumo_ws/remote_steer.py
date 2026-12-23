@@ -48,6 +48,8 @@ from .steer_records import SteerRecord, SteerRecords
 _LOGGER = logging.getLogger(__name__)
 
 EVAL_S = 30
+# The cloud can answer with a setpoint from about 20 s ago; don't take that as the target.
+SEED_DELAY_S = 30.0
 DERIVE_INTERVAL_S = 21600
 BIAS_LIMIT_C = 6.0
 SLOW_FACTOR = 4.0
@@ -109,6 +111,7 @@ async def async_restore_targets(coordinator: KumoDeviceCoordinator, records: Ste
             break
         await asyncio.sleep(RESTORE_RETRY_S)
     await records.async_clear_written(serial)
+    await records.async_forget_targets(serial)
 
 
 class SetpointSteerer(UnitController):
@@ -141,6 +144,7 @@ class SetpointSteerer(UnitController):
         state = coordinator.data
         self._power = state.power
         self._mode = state.mode
+        self._started_at = now
         self._active_since = now
         self._unchecked = {side for side in SIDES if self._record.written[side] is not None}
         self._history: dict[str, deque[tuple[float, float]]] = {
@@ -384,7 +388,10 @@ class SetpointSteerer(UnitController):
             or (state.sp_heat is None and state.sp_cool is None)
         ):
             return
-        self._resolve(state)
+        self._resolve(state, now)
+        if self._waiting_for_target(state, now):
+            self._freeze = "starting"
+            return
         remote = self.remote_temp
         if self._check_lost(remote, now):
             if self._record.pending and now >= self._retry_at:
@@ -437,7 +444,7 @@ class SetpointSteerer(UnitController):
         if (reported := side_value(state, side)) is not None:
             self._record.targets[side] = reported
 
-    def _resolve(self, state: DeviceState) -> None:
+    def _resolve(self, state: DeviceState, now: float) -> None:
         """Seed missing targets; a stored write the unit no longer holds is adopted as target."""
         record = self._record
         changed = False
@@ -452,11 +459,19 @@ class SetpointSteerer(UnitController):
                     record.targets[side] = reported
                     record.written[side] = None
                     changed = True
-            if record.targets[side] is None:
+            if record.targets[side] is None and now - self._started_at >= SEED_DELAY_S:
                 record.targets[side] = reported
                 changed = True
         if changed:
             self._records.delay_save()
+
+    def _waiting_for_target(self, state: DeviceState, now: float) -> bool:
+        """Just started without a stored target, and the unit's setpoint may be out of date."""
+        return (
+            bool(state.power)
+            and now - self._started_at < SEED_DELAY_S
+            and any(self._record.targets[side] is None for side in steered_sides(state.mode))
+        )
 
     def _check_lost(self, remote: float | None, now: float) -> bool:
         if remote is not None:
