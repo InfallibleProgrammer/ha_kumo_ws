@@ -59,6 +59,14 @@ def adapters(kumo: FakeKumo) -> Iterator[dict[str, FakeAdapter]]:
 
 
 @pytest.fixture
+def entry(hass: HomeAssistant) -> MockConfigEntry:
+    """An entry that is not set up, for tests that run one controller."""
+    entry = MockConfigEntry(domain=DOMAIN)
+    entry.add_to_hass(hass)
+    return entry
+
+
+@pytest.fixture
 async def load_entry(hass: HomeAssistant, kumo: FakeKumo) -> AsyncIterator[LoadEntry]:
     """Set up a cloud entry with the given options."""
     entries: list[MockConfigEntry] = []
