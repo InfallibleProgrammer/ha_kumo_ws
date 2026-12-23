@@ -2,35 +2,19 @@
 
 import asyncio
 import logging
-import math
 from collections import deque
 from collections.abc import Coroutine, Mapping
-from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, Self
+from typing import Any
 
-from homeassistant.components.climate.const import HVACAction
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
-from homeassistant.helpers.storage import Store
 
 from .action import unit_action
 from .cn105_task import fresh_telemetry
-from .const import (
-    CONF_RS_BIAS_TAU,
-    CONF_RS_MAX_TRIM,
-    CONF_RS_MIN_WRITE,
-    CONF_RS_STEADY_BAND,
-    CONF_RS_TRIM,
-    CONF_RS_TRIM_TIME,
-    CONF_RS_WARMUP,
-    DOMAIN,
-    RS_LIMITS,
-)
 from .controller import UnitController
 from .coordinator import KumoDeviceCoordinator
-from .pykumo2.domain.capabilities import Capabilities
 from .pykumo2.domain.commands import Batch, Command, SetSetpoints, round_half
 from .pykumo2.domain.enums import HvacMode
 from .pykumo2.domain.state import DeviceState
@@ -41,308 +25,41 @@ from .remote_temp import (
     fresh_celsius,
 )
 from .repairs import ISSUE_REMOTE_TEMP_LOST, async_clear_unit_issue, async_raise_unit_issue
+from .steer_model import (
+    COOL,
+    ECHO_DEPTH,
+    ECHO_S,
+    HEAT,
+    MATCH_C,
+    SIDES,
+    STEER_MODES,
+    SteerOptions,
+    clamp,
+    ema,
+    freeze_reason,
+    is_ours,
+    quantize,
+    shift_bounds,
+    side_value,
+    steered_sides,
+)
+from .steer_records import SteerRecord, SteerRecords
 
 _LOGGER = logging.getLogger(__name__)
 
-HEAT = "heat"
-COOL = "cool"
-SIDES = (HEAT, COOL)
-STEER_MODES = frozenset({HvacMode.HEAT, HvacMode.COOL, HvacMode.AUTO})
 EVAL_S = 30
 DERIVE_INTERVAL_S = 21600
-SAMPLE_AFTER_WRITE_S = 300.0
-UNIT_STALE_S = 900.0
-MAX_DELTA_C = 8.0
 BIAS_LIMIT_C = 6.0
 SLOW_FACTOR = 4.0
 MAX_DT_S = 120.0
 TRIM_DEADBAND_C = 0.2
-WRITE_THRESHOLD_C = 0.35
 MAX_STEP_C = 1.0
-MATCH_C = 0.3
 RETRY_S = 60.0
-ECHO_S = 90.0
-ECHO_DEPTH = 3
 CONFIRM_S = 60.0
 EXTERNAL_WINDOW_S = 600.0
 EXTERNAL_LIMIT = 3
 PAUSE_S = 1800.0
 RESTORE_RETRY_S = 60.0
-STORAGE_VERSION = 1
-_UNIT_MANAGED = frozenset({HVACAction.DEFROSTING, HVACAction.PREHEATING})
-
-
-def _default(key: str) -> float:
-    return float(RS_LIMITS[key][0])
-
-
-@dataclass(frozen=True, slots=True)
-class SteerOptions:
-    """Per-unit steering tunables; temperatures in C, durations in seconds."""
-
-    trim: bool = True
-    bias_tau: float = _default(CONF_RS_BIAS_TAU)
-    trim_time: float = _default(CONF_RS_TRIM_TIME)
-    max_trim: float = _default(CONF_RS_MAX_TRIM)
-    min_write: float = _default(CONF_RS_MIN_WRITE)
-    warmup: float = _default(CONF_RS_WARMUP)
-    steady_band: float = _default(CONF_RS_STEADY_BAND)
-
-    @classmethod
-    def from_options(cls, options: Mapping[str, Any]) -> Self:
-        """Stored unit options; missing keys use the defaults."""
-
-        def value(key: str) -> float:
-            return float(options.get(key, RS_LIMITS[key][0]))
-
-        return cls(
-            trim=bool(options.get(CONF_RS_TRIM, True)),
-            bias_tau=value(CONF_RS_BIAS_TAU),
-            trim_time=value(CONF_RS_TRIM_TIME),
-            max_trim=value(CONF_RS_MAX_TRIM),
-            min_write=value(CONF_RS_MIN_WRITE),
-            warmup=value(CONF_RS_WARMUP),
-            steady_band=value(CONF_RS_STEADY_BAND),
-        )
-
-
-def _clamp(value: float, low: float, high: float) -> float:
-    return min(max(value, low), high)
-
-
-def steered_sides(mode: HvacMode | None) -> tuple[str, ...]:
-    """Setpoint sides steered in mode."""
-    if mode is HvacMode.HEAT:
-        return (HEAT,)
-    if mode is HvacMode.COOL:
-        return (COOL,)
-    if mode is HvacMode.AUTO:
-        return SIDES
-    return ()
-
-
-def freeze_reason(
-    state: DeviceState,
-    action: HVACAction | None,
-    remote: float | None,
-    now: float,
-    *,
-    active_since: float,
-    written_at: float | None,
-    warmup: float,
-) -> str | None:
-    """None when the state may train the bias, else why it may not."""
-    if not state.power:
-        return "off"
-    if state.mode not in STEER_MODES:
-        return "mode"
-    if action in _UNIT_MANAGED or state.hot_adjust:
-        return "unit_managed"
-    if state.standby:
-        return "standby"
-    if now - active_since < warmup:
-        return "warmup"
-    if written_at is not None and now - written_at < SAMPLE_AFTER_WRITE_S:
-        return "write"
-    if remote is None:
-        return "stale_sensor"
-    if state.updated_at is None or now - state.updated_at > UNIT_STALE_S:
-        return "stale_unit"
-    if state.room_temp is None or abs(state.room_temp - remote) > MAX_DELTA_C:
-        return "delta"
-    return None
-
-
-def valid_sample(
-    state: DeviceState,
-    action: HVACAction | None,
-    remote: float | None,
-    now: float,
-    *,
-    active_since: float,
-    written_at: float | None,
-    warmup: float,
-) -> bool:
-    """The state may train the bias."""
-    return (
-        freeze_reason(
-            state,
-            action,
-            remote,
-            now,
-            active_since=active_since,
-            written_at=written_at,
-            warmup=warmup,
-        )
-        is None
-    )
-
-
-def ema(
-    value: float | None, seen: float, sample: float, dt: float, tau: float
-) -> tuple[float, float]:
-    """Plain average until tau seconds of samples are seen, then a time-weighted EMA."""
-    if value is None or seen <= 0:
-        return sample, dt
-    seen += dt
-    if seen <= tau:
-        return value + (sample - value) * dt / seen, seen
-    return value + (sample - value) * (1 - math.exp(-dt / tau)), seen
-
-
-def shift_bounds(
-    mode: HvacMode | None, heat: float | None, cool: float | None, caps: Capabilities
-) -> tuple[float, float]:
-    """Shift range that keeps every steered setpoint within the unit's range."""
-    lows: list[float] = []
-    highs: list[float] = []
-    for side in steered_sides(mode):
-        target = heat if side == HEAT else cool
-        if target is None:
-            continue
-        rng = caps.heat_range(mode) if side == HEAT else caps.cool_range(mode)
-        lows.append(rng.low - target)
-        highs.append(rng.high - target)
-    if not lows:
-        return 0.0, 0.0
-    low, high = max(lows), min(highs)
-    return (low, high) if low <= high else (0.0, 0.0)
-
-
-def quantize(value: float, current: float | None) -> float | None:
-    """value rounded to 0.5 C when it is at least 0.35 C from current, else None."""
-    if current is not None and abs(value - current) < WRITE_THRESHOLD_C:
-        return None
-    return round_half(value)
-
-
-def is_ours(
-    reported: float, written: float | None, history: list[tuple[float, float]], now: float
-) -> bool:
-    """reported is the last written value, or one of the recent ones within the echo window."""
-    if written is not None and abs(reported - written) < MATCH_C:
-        return True
-    return any(
-        abs(reported - value) < MATCH_C and now - at <= ECHO_S
-        for value, at in history[-ECHO_DEPTH:]
-    )
-
-
-def _side_value(state: DeviceState, side: str) -> float | None:
-    return state.sp_heat if side == HEAT else state.sp_cool
-
-
-def _sides() -> dict[str, float | None]:
-    return dict.fromkeys(SIDES)
-
-
-def _zeros() -> dict[str, float]:
-    return dict.fromkeys(SIDES, 0.0)
-
-
-@dataclass(slots=True)
-class SteerRecord:
-    """Persisted steering state of one unit."""
-
-    targets: dict[str, float | None] = field(default_factory=_sides)
-    written: dict[str, float | None] = field(default_factory=_sides)
-    bias: dict[str, float | None] = field(default_factory=_sides)
-    trim: dict[str, float] = field(default_factory=_zeros)
-    n: dict[str, float] = field(default_factory=_zeros)
-    auto_side: str | None = None
-
-    @property
-    def pending(self) -> bool:
-        """The unit holds a shifted setpoint that is owed a restore."""
-        return any(value is not None for value in self.written.values())
-
-
-def _number(raw: Any) -> float | None:
-    if isinstance(raw, bool) or not isinstance(raw, int | float) or not math.isfinite(raw):
-        return None
-    return float(raw)
-
-
-def _per_side(raw: Any) -> dict[str, float | None]:
-    raw = raw if isinstance(raw, dict) else {}
-    return {side: _number(raw.get(side)) for side in SIDES}
-
-
-def _record(raw: dict[str, Any]) -> SteerRecord:
-    side = raw.get("auto_side")
-    return SteerRecord(
-        targets=_per_side(raw.get("targets")),
-        written=_per_side(raw.get("written")),
-        bias=_per_side(raw.get("bias")),
-        trim={k: v or 0.0 for k, v in _per_side(raw.get("trim")).items()},
-        n={k: v or 0.0 for k, v in _per_side(raw.get("n")).items()},
-        auto_side=side if side in SIDES else None,
-    )
-
-
-def _store(hass: HomeAssistant, entry_id: str) -> Store[dict[str, Any]]:
-    return Store(hass, STORAGE_VERSION, f"{DOMAIN}.{entry_id}.steer", private=True)
-
-
-class SteerRecords:
-    """Virtual targets, written setpoints and learned terms by serial."""
-
-    def __init__(self, hass: HomeAssistant, entry_id: str) -> None:
-        self._store = _store(hass, entry_id)
-        self._data: dict[str, SteerRecord] = {}
-
-    async def async_load(self) -> None:
-        raw = await self._store.async_load() or {}
-        self._data = {
-            serial: _record(record) for serial, record in raw.items() if isinstance(record, dict)
-        }
-
-    def _raw(self) -> dict[str, Any]:
-        return {
-            serial: {
-                "targets": record.targets,
-                "written": record.written,
-                "bias": record.bias,
-                "trim": record.trim,
-                "n": record.n,
-                "auto_side": record.auto_side,
-            }
-            for serial, record in sorted(self._data.items())
-        }
-
-    def get(self, serial: str) -> SteerRecord | None:
-        return self._data.get(serial)
-
-    def record(self, serial: str) -> SteerRecord:
-        """The record of serial, created empty when missing."""
-        return self._data.setdefault(serial, SteerRecord())
-
-    def pending(self, serial: str) -> bool:
-        record = self._data.get(serial)
-        return record is not None and record.pending
-
-    def serials(self) -> set[str]:
-        return set(self._data)
-
-    async def async_save(self) -> None:
-        await self._store.async_save(self._raw())
-
-    def delay_save(self) -> None:
-        self._store.async_delay_save(self._raw, 60)
-
-    async def async_clear_written(self, serial: str) -> None:
-        if (record := self._data.get(serial)) is not None and record.pending:
-            record.written = _sides()
-            await self.async_save()
-
-    async def async_pop(self, serial: str) -> None:
-        if self._data.pop(serial, None) is not None:
-            await self.async_save()
-
-
-async def async_remove_records(hass: HomeAssistant, entry_id: str) -> None:
-    """Delete the steering Store for entry_id."""
-    await _store(hass, entry_id).async_remove()
 
 
 def _restore_values(
@@ -355,7 +72,7 @@ def _restore_values(
     values: dict[str, float] = {}
     for side in SIDES:
         written, target = record.written[side], record.targets[side]
-        reported = _side_value(state, side)
+        reported = side_value(state, side)
         if written is None or target is None or reported is None:
             continue
         ours = is_ours(reported, written, history.get(side, []), now)
@@ -596,7 +313,7 @@ class SetpointSteerer(UnitController):
         raw = self._raw_shift(self._side_for(mode))
         heat, cool = self.targets
         low, high = shift_bounds(mode, heat, cool, self._coordinator.capabilities)
-        return _clamp(raw, low, high), low, high
+        return clamp(raw, low, high), low, high
 
     def _setpoints(
         self,
@@ -617,9 +334,9 @@ class SetpointSteerer(UnitController):
                     continue
                 rng = caps.heat_range(mode) if side == HEAT else caps.cool_range(mode)
                 value = rng.clamp(round_half(target + shift))
-                current = _side_value(state, side)
+                current = side_value(state, side)
                 if limited and current is not None:
-                    value = current + _clamp(value - current, -MAX_STEP_C, MAX_STEP_C)
+                    value = current + clamp(value - current, -MAX_STEP_C, MAX_STEP_C)
                 values[side] = value
                 sent[side] = value
         if not values:
@@ -628,7 +345,7 @@ class SetpointSteerer(UnitController):
                 side: target
                 for side, target in targets.items()
                 if self._record.written[side] is not None
-                or (reported := _side_value(state, side)) is None
+                or (reported := side_value(state, side)) is None
                 or abs(reported - target) >= MATCH_C
             }
             values = changed or targets
@@ -717,7 +434,7 @@ class SetpointSteerer(UnitController):
         """An unshifted side that is not steered tracks the unit's value."""
         if self._busy or self._record.written[side] is not None:
             return
-        if (reported := _side_value(state, side)) is not None:
+        if (reported := side_value(state, side)) is not None:
             self._record.targets[side] = reported
 
     def _resolve(self, state: DeviceState) -> None:
@@ -725,7 +442,7 @@ class SetpointSteerer(UnitController):
         record = self._record
         changed = False
         for side in SIDES:
-            reported = _side_value(state, side)
+            reported = side_value(state, side)
             if reported is None:
                 continue
             if side in self._unchecked:
@@ -771,7 +488,7 @@ class SetpointSteerer(UnitController):
             expected = (
                 written if written is not None or side not in steered else record.targets[side]
             )
-            reported = _side_value(state, side)
+            reported = side_value(state, side)
             if expected is None or reported is None:
                 continue
             if is_ours(reported, expected, list(self._history[side]), now):
@@ -839,16 +556,16 @@ class SetpointSteerer(UnitController):
         record, options = self._record, self.options
         error = target - remote
         weight = dt if abs(error) <= options.steady_band else dt / SLOW_FACTOR
-        sample = _clamp(state.room_temp - remote, -BIAS_LIMIT_C, BIAS_LIMIT_C)
+        sample = clamp(state.room_temp - remote, -BIAS_LIMIT_C, BIAS_LIMIT_C)
         bias, record.n[side] = ema(
             record.bias[side], record.n[side], sample, weight, options.bias_tau
         )
-        record.bias[side] = _clamp(bias, -BIAS_LIMIT_C, BIAS_LIMIT_C)
+        record.bias[side] = clamp(bias, -BIAS_LIMIT_C, BIAS_LIMIT_C)
         if options.trim and abs(error) > TRIM_DEADBAND_C:
             raw = self._raw_shift(side)
             _shift, low, high = self._shift(state.mode)
             if not (error > 0 and raw >= high) and not (error < 0 and raw <= low):
-                record.trim[side] = _clamp(
+                record.trim[side] = clamp(
                     record.trim[side] + error * dt / options.trim_time,
                     -options.max_trim,
                     options.max_trim,
@@ -868,7 +585,7 @@ class SetpointSteerer(UnitController):
         ):
             return
         needed = any(
-            quantize(target + shift, _side_value(state, side)) is not None
+            quantize(target + shift, side_value(state, side)) is not None
             for side in steered_sides(mode)
             if (target := self._record.targets[side]) is not None
         )

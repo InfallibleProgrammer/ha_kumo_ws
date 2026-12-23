@@ -33,6 +33,12 @@ jobs:
       - run: uv sync --locked
       - run: uv run ruff check .
       - run: uv run ruff format --check .
+      # Ruff has no rule for file length.
+      - name: Python files have at most 800 lines
+        run: |
+          git ls-files -z '*.py' | xargs -0 awk '
+            FNR == 801 { print "::error file=" FILENAME "::More than 800 lines, please split it"; long = 1 }
+            END { exit long }'
 
   typecheck:
     name: Type check (mypy)
