@@ -11,6 +11,7 @@ from .pykumo2.cloud.codec import CloudCodec
 from .pykumo2.cloud.rest import CloudRestClient
 from .pykumo2.credentials.service import CredentialService
 from .pykumo2.errors import KumoError
+from .pykumo2.util.redact import short_serial
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -86,7 +87,7 @@ class UnitInventory:
             try:
                 details = await self._rest.get_device(serial)
             except KumoError as err:
-                _LOGGER.debug("Device details for %s unavailable: %s", serial, err)
+                _LOGGER.debug("Device details for %s unavailable: %s", short_serial(serial), err)
                 continue
             extra = self._codec.decode_device(details)
             device.model = extra.get("model_number") or device.model

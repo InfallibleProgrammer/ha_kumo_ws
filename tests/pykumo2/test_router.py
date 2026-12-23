@@ -435,7 +435,7 @@ async def test_unexpected_refresh_error_is_logged(caplog: pytest.LogCaptureFixtu
     await rig.fail_local(LocalAuthError("no"))
     await rig.settle()
     assert rig.link.state is LinkState.AUTH_STALE
-    assert "Background task for S1 failed" in caplog.text
+    assert "Background task for …S1 failed" in caplog.text
 
 
 async def test_failed_profile_request_is_tried_again() -> None:

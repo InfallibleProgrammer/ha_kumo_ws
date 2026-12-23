@@ -8,7 +8,7 @@ import httpx
 
 from ..clock import Clock
 from ..errors import AuthenticationError, CloudError, RateLimitedError
-from ..util.redact import redact
+from ..util.redact import redact_ids, short_path
 from .budget import CallCategory, CloudCallLedger
 from .const import APP_VERSION, BASE_URL, DEFAULT_HEADERS
 from .tokens import TokenInfo, TokenSource
@@ -141,7 +141,7 @@ class CloudRestClient:
             response = await self._send(method, path, category, body=body, headers=auth)
             if response.status_code != 401 or attempt:
                 break
-            _LOGGER.debug("HTTP %s %s got 401, renewing token", method, path)
+            _LOGGER.debug("HTTP %s %s got 401, renewing token", method, short_path(path))
             await tokens.async_invalidate(token)
         assert response is not None
         return self._parse(response, path)
@@ -157,10 +157,11 @@ class CloudRestClient:
         log_body: bool = True,
     ) -> httpx.Response:
         self._ledger.record(category)
+        shown = short_path(path)
         if log_body and body is not None:
-            _LOGGER.debug("HTTP %s %s %s", method, path, redact(body))
+            _LOGGER.debug("HTTP %s %s %s", method, shown, redact_ids(body))
         else:
-            _LOGGER.debug("HTTP %s %s", method, path)
+            _LOGGER.debug("HTTP %s %s", method, shown)
         try:
             response = await self._http().request(
                 method,
@@ -169,13 +170,14 @@ class CloudRestClient:
                 headers={**DEFAULT_HEADERS, **(headers or {})},
             )
         except httpx.HTTPError as err:
-            raise CloudError(f"{method} {path} failed: {type(err).__name__}") from err
+            raise CloudError(f"{method} {shown} failed: {type(err).__name__}") from err
         self._ledger.update_from_headers(response.headers)
         return response
 
     def _parse(self, response: httpx.Response, path: str, *, log: bool = True) -> Any:
         status = response.status_code
         data = _json(response)
+        path = short_path(path)
         if log or status >= 400:
             _LOGGER.debug("HTTP %s -> %s", path, status)
         if status == 429:

@@ -213,7 +213,7 @@ class LocalTransport:
         try:
             return self._clients[serial]
         except KeyError as exc:
-            raise CredentialsMissingError(serial) from exc
+            raise CredentialsMissingError(short_serial(serial)) from exc
 
     async def _fetch_status(self, client: LocalUnitClient) -> dict[str, Any]:
         response = await client.retrieve(*_READS["status"])

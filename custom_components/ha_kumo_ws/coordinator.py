@@ -43,6 +43,7 @@ from .pykumo2.errors import (
 from .pykumo2.routing.policy import FALLBACK_STATES
 from .pykumo2.routing.router import DeviceLink
 from .pykumo2.transport import Node, TransportKind
+from .pykumo2.util.redact import short_serial
 
 if TYPE_CHECKING:
     from .hub import KumoHub
@@ -133,7 +134,7 @@ class KumoDeviceCoordinator(DataUpdateCoordinator[DeviceState]):
             hass,
             _LOGGER,
             config_entry=entry,
-            name=f"{DOMAIN} {device.serial}",
+            name=f"{DOMAIN} {short_serial(device.serial)}",
             update_interval=poll_interval,
         )
         self.hub = hub
@@ -318,7 +319,9 @@ class KumoDeviceCoordinator(DataUpdateCoordinator[DeviceState]):
                 self._schedule_post_write_refresh()
             elif not self._closing:
                 self.config_entry.async_create_background_task(
-                    self.hass, self.async_request_refresh(), f"{DOMAIN} {self.serial} rollback"
+                    self.hass,
+                    self.async_request_refresh(),
+                    f"{DOMAIN} {short_serial(self.serial)} rollback",
                 )
             raise command_error(err) from err
         except BaseException:
@@ -367,7 +370,7 @@ class KumoDeviceCoordinator(DataUpdateCoordinator[DeviceState]):
         if not self.link_is_local:
             self.link.request_backstop()
         self.config_entry.async_create_background_task(
-            self.hass, self.async_request_refresh(), f"{DOMAIN} {self.serial} recheck"
+            self.hass, self.async_request_refresh(), f"{DOMAIN} {short_serial(self.serial)} recheck"
         )
 
     def _rollback(self, token: int, before: Mapping[str, Any]) -> None:
@@ -397,7 +400,9 @@ class KumoDeviceCoordinator(DataUpdateCoordinator[DeviceState]):
         if self._closing:
             return
         self.config_entry.async_create_background_task(
-            self.hass, self.async_request_refresh(), f"{DOMAIN} {self.serial} post-write"
+            self.hass,
+            self.async_request_refresh(),
+            f"{DOMAIN} {short_serial(self.serial)} post-write",
         )
 
     @property

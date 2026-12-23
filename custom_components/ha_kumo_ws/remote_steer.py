@@ -18,6 +18,7 @@ from .coordinator import KumoDeviceCoordinator
 from .pykumo2.domain.commands import Batch, Command, SetSetpoints, round_half
 from .pykumo2.domain.enums import HvacMode
 from .pykumo2.domain.state import DeviceState
+from .pykumo2.util.redact import short_serial
 from .remote_temp import (
     async_longest_report_gap,
     auto_stale_after,
@@ -101,12 +102,14 @@ async def async_restore_targets(coordinator: KumoDeviceCoordinator, records: Ste
                 coalesce="set_temperature",
             )
         except ServiceValidationError as err:
-            _LOGGER.warning("Could not restore the setpoint of %s: %s", serial, err)
+            _LOGGER.warning("Could not restore the setpoint of %s: %s", short_serial(serial), err)
             break
         except HomeAssistantError as err:
             if not warned:
                 warned = True
-                _LOGGER.warning("Could not restore the setpoint of %s: %s", serial, err)
+                _LOGGER.warning(
+                    "Could not restore the setpoint of %s: %s", short_serial(serial), err
+                )
         else:
             break
         await asyncio.sleep(RESTORE_RETRY_S)
@@ -489,7 +492,7 @@ class SetpointSteerer(UnitController):
             self._freeze = "lost"
             _LOGGER.warning(
                 "Remote temperature sensor for %s unavailable for %d s",
-                self._serial,
+                short_serial(self._serial),
                 self._lost_after,
             )
             async_raise_unit_issue(self._hass, ISSUE_REMOTE_TEMP_LOST, self._coordinator)
@@ -524,7 +527,9 @@ class SetpointSteerer(UnitController):
             self._force = True
             self._note_external(now)
             self._records.delay_save()
-            _LOGGER.debug("External %s setpoint %s on %s", side, reported, self._serial)
+            _LOGGER.debug(
+                "External %s setpoint %s on %s", side, reported, short_serial(self._serial)
+            )
 
     def _note_external(self, now: float) -> None:
         self._external.append(now)
@@ -535,7 +540,7 @@ class SetpointSteerer(UnitController):
             _LOGGER.warning(
                 "Setpoint of %s changed outside Home Assistant %d times in %d min; "
                 "steering paused for %d min",
-                self._serial,
+                short_serial(self._serial),
                 len(self._external),
                 EXTERNAL_WINDOW_S // 60,
                 PAUSE_S // 60,
@@ -627,7 +632,7 @@ class SetpointSteerer(UnitController):
             if epoch == self._epoch:
                 self._retry_at = self._clock.now() + RETRY_S
                 self._force = self._force or not limited
-            _LOGGER.debug("Setpoint of %s not steered: %s", self._serial, err)
+            _LOGGER.debug("Setpoint of %s not steered: %s", short_serial(self._serial), err)
             return
         await self._async_wrote(sent)
 
@@ -642,9 +647,13 @@ class SetpointSteerer(UnitController):
                     coalesce="set_temperature",
                 )
             except ServiceValidationError as err:
-                _LOGGER.warning("Could not restore the setpoint of %s: %s", self._serial, err)
+                _LOGGER.warning(
+                    "Could not restore the setpoint of %s: %s", short_serial(self._serial), err
+                )
             except HomeAssistantError as err:
-                _LOGGER.warning("Could not restore the setpoint of %s: %s", self._serial, err)
+                _LOGGER.warning(
+                    "Could not restore the setpoint of %s: %s", short_serial(self._serial), err
+                )
                 self._retry_at = self._clock.now() + RESTORE_RETRY_S
                 return
         await self._async_wrote(dict.fromkeys(SIDES))

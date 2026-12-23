@@ -12,6 +12,7 @@ from homeassistant.helpers.event import async_track_state_change_event, async_tr
 
 from .const import DOMAIN
 from .coordinator import KumoDeviceCoordinator
+from .pykumo2.util.redact import short_serial
 
 
 class UnitController:
@@ -73,7 +74,7 @@ class UnitController:
     def _spawn(self, coro: Coroutine[Any, Any, None], what: str) -> None:
         """Run coro until it is done or the controller stops."""
         task = self._entry.async_create_background_task(
-            self._hass, coro, f"{DOMAIN} {self._serial} {self._task_label} {what}"
+            self._hass, coro, f"{DOMAIN} {short_serial(self._serial)} {self._task_label} {what}"
         )
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)

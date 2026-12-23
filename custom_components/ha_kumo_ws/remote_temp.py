@@ -26,6 +26,7 @@ from .controller import UnitController
 from .coordinator import KumoDeviceCoordinator
 from .pykumo2.domain.commands import InjectRoomTemp, SetTempSource
 from .pykumo2.domain.enums import TempSource
+from .pykumo2.util.redact import short_serial
 from .repairs import ISSUE_REMOTE_TEMP_LOST, async_clear_unit_issue, async_raise_unit_issue
 
 _LOGGER = logging.getLogger(__name__)
@@ -183,12 +184,16 @@ async def async_restore_source(coordinator: KumoDeviceCoordinator, records: Sour
                     SetTempSource(records.previous(serial) or TempSource.RETURNAIR)
                 )
             except ServiceValidationError as err:
-                _LOGGER.warning("Could not restore temperature source for %s: %s", serial, err)
+                _LOGGER.warning(
+                    "Could not restore temperature source for %s: %s", short_serial(serial), err
+                )
                 break
             except HomeAssistantError as err:
                 if not warned:
                     warned = True
-                    _LOGGER.warning("Could not restore temperature source for %s: %s", serial, err)
+                    _LOGGER.warning(
+                        "Could not restore temperature source for %s: %s", short_serial(serial), err
+                    )
             else:
                 break
         await asyncio.sleep(RESTORE_RETRY_S)
@@ -320,7 +325,7 @@ class RemoteTempFeeder(UnitController):
         self._lost = True
         _LOGGER.warning(
             "Remote temperature sensor for %s unavailable for %d s",
-            self._coordinator.serial,
+            short_serial(self._coordinator.serial),
             self._lost_after,
         )
         if self._manage_source:
@@ -372,7 +377,9 @@ class RemoteTempFeeder(UnitController):
                     self._managed = True
                 await coordinator.async_execute(InjectRoomTemp(celsius))
             except HomeAssistantError as err:
-                _LOGGER.debug("Remote temperature for %s not sent: %s", coordinator.serial, err)
+                _LOGGER.debug(
+                    "Remote temperature for %s not sent: %s", short_serial(coordinator.serial), err
+                )
 
     async def _async_restore(self) -> None:
         async with self._lock:
@@ -388,7 +395,7 @@ class RemoteTempFeeder(UnitController):
             except HomeAssistantError as err:
                 _LOGGER.warning(
                     "Could not restore temperature source for %s: %s",
-                    self._coordinator.serial,
+                    short_serial(self._coordinator.serial),
                     err,
                 )
                 return

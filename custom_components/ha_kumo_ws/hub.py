@@ -74,6 +74,7 @@ from .pykumo2.routing.health import HealthTracker
 from .pykumo2.routing.policy import RoutingPolicy
 from .pykumo2.routing.router import DeviceLink
 from .pykumo2.routing.session_manager import CloudLeaseManager
+from .pykumo2.util.redact import short_serial
 from .storage import HaCredentialRepository
 from .unit_services import UnitServices
 
@@ -321,8 +322,8 @@ class KumoHub:
         result = await self.credentials.async_request_refresh(serials, reason="missing")
         _LOGGER.debug(
             "Credential fetch: refreshed=%s missing=%s error=%s",
-            result.refreshed,
-            sorted(result.missing),
+            [short_serial(serial) for serial in result.refreshed],
+            sorted(map(short_serial, result.missing)),
             result.error,
         )
 
@@ -552,12 +553,14 @@ class KumoHub:
             if serial not in self.devices:
                 self.async_spawn(
                     self._async_add_new_device(self.inventory.stored_device(serial), {}),
-                    f"{serial} add",
+                    f"{short_serial(serial)} add",
                 )
         elif creds_changed:
-            self.async_spawn(link.async_on_credentials_changed(), f"{serial} credentials")
+            self.async_spawn(
+                link.async_on_credentials_changed(), f"{short_serial(serial)} credentials"
+            )
         elif address_changed:
-            self.async_spawn(link.async_on_address_changed(), f"{serial} address")
+            self.async_spawn(link.async_on_address_changed(), f"{short_serial(serial)} address")
 
     @callback
     def _update_local(
@@ -607,5 +610,5 @@ class KumoHub:
         updated = self.credentials.get(serial)
         link = self.links.get(serial)
         if link is not None and updated is not None and updated.address == unit.address:
-            self.async_spawn(link.async_on_address_changed(), f"{serial} dhcp")
+            self.async_spawn(link.async_on_address_changed(), f"{short_serial(serial)} dhcp")
         return True
