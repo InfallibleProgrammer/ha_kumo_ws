@@ -16,7 +16,7 @@ from custom_components.ha_kumo_ws.const import DOMAIN
 from custom_components.ha_kumo_ws.pykumo2.credentials.models import Secret, UnitCredentials
 from custom_components.ha_kumo_ws.storage import async_load_service, async_save_units
 
-from .conftest import PACKAGE, PASSWORDS, LoadEntry
+from .conftest import PACKAGE, PASSWORDS, LoadEntry, suggested
 from .kumo import (
     BEDROOM,
     CRYPTO,
@@ -120,15 +120,27 @@ async def test_cloud_menu_has_no_local_steps(hass: HomeAssistant, load_entry: Lo
     assert menu == ["connection", "climate", "fan_park", "remote_temp"]
 
 
-async def test_connection(hass: HomeAssistant, load_entry: LoadEntry) -> None:
-    entry = await load_entry()
-    result = await _open(hass, entry, "connection")
+async def test_connection(hass: HomeAssistant, mixed: MockConfigEntry) -> None:
+    result = await _open(hass, mixed, "connection")
+    form = {
+        "connection_mode": "auto",
+        "socket_idle_disconnect": 300,
+        "refresh_on_connect": True,
+    }
     with pytest.raises(InvalidData):
-        await _next(
-            hass, result, poll_interval=1, socket_idle_disconnect=600, refresh_on_connect=True
-        )
-    await _next(hass, result, poll_interval=60, socket_idle_disconnect=300, refresh_on_connect=True)
-    assert entry.options["poll_interval"] == 60
+        await _next(hass, result, poll_interval=1, **form)
+    await _next(hass, result, poll_interval=60, **form)
+    assert mixed.options["poll_interval"] == 60
+
+
+async def test_cloud_entry_has_no_poll_interval(hass: HomeAssistant, load_entry: LoadEntry) -> None:
+    """Only local connections are polled; a value saved earlier is kept."""
+    entry = await load_entry(poll_interval=45)
+    result = await _open(hass, entry, "connection")
+    assert _fields(result) == ["socket_idle_disconnect", "refresh_on_connect"]
+    await _next(hass, result, socket_idle_disconnect=300, refresh_on_connect=False)
+    assert entry.options["socket_idle_disconnect"] == 300
+    assert entry.options["poll_interval"] == 45
 
 
 async def test_connection_mode_needs_both_routes(
@@ -164,8 +176,10 @@ async def test_temperature_step(hass: HomeAssistant, load_entry: LoadEntry) -> N
 
 async def test_bad_subnet_is_refused(hass: HomeAssistant, local: MockConfigEntry) -> None:
     result = await _open(hass, local, "network")
-    result = await _next(hass, result, cidrs=["nonsense"], rescan=False)
+    typed = {"cidrs": ["nonsense"], "unit": OFFICE, "rescan": True}
+    result = await _next(hass, result, **typed)
     assert result["errors"] == {"cidrs": "invalid_cidr"}
+    assert suggested(result) == typed
 
 
 async def test_pin_an_address(hass: HomeAssistant, local: MockConfigEntry) -> None:
@@ -173,6 +187,7 @@ async def test_pin_an_address(hass: HomeAssistant, local: MockConfigEntry) -> No
     assert result["description_placeholders"]["address"] == "192.0.2.10"
     result = await _next(hass, result, address="nonsense")
     assert result["errors"] == {"address": "invalid_ip"}
+    assert suggested(result) == {"address": "nonsense"}
     await _next(hass, result, address="192.0.2.50")
     assert local.options["ip_overrides"] == {OFFICE: "192.0.2.50"}
 
@@ -183,6 +198,7 @@ async def test_clear_a_pinned_address(hass: HomeAssistant, local: MockConfigEntr
     await service.async_set_address(OFFICE, "192.0.2.50", pinned=True)
     result = await _next(hass, await _open(hass, local, "network"), unit=OFFICE, rescan=False)
     assert result["description_placeholders"]["address"] == "192.0.2.50"
+    assert suggested(result) == {"address": "192.0.2.50"}
     await _next(hass, result)
     assert local.options["ip_overrides"] == {}
     unit = (await async_load_service(hass, LOCAL)).get(OFFICE)
@@ -352,6 +368,7 @@ async def test_import_credentials(hass: HomeAssistant, local: MockConfigEntry) -
     result = await _open(hass, local, "credentials", "import_credentials")
     result = await _next(hass, result, backup="not json")
     assert result["errors"] == {"base": "invalid_backup"}
+    assert suggested(result) == {"backup": "not json"}
     result = await _next(hass, result, backup="{}")
     assert result["errors"] == {"base": "no_units"}
     table = (
