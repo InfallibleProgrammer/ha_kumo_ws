@@ -160,7 +160,8 @@ class LocalUnitClient:
                 if self._cycle_depth == 0:
                     await self._close_session()
 
-    async def request(self, body: bytes) -> dict[str, Any]:
+    # Not simplified yet: the local adapter code needs tests first.
+    async def request(self, body: bytes) -> dict[str, Any]:  # noqa: C901
         """PUT ``body`` and return the JSON object."""
         if not self._address:
             raise LocalConnectionError("address_not_set")

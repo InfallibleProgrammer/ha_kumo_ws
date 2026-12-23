@@ -98,7 +98,8 @@ def _setpoint(value: float, rng: SetpointRange) -> float:
 class CommandValidator:
     """Checks commands against capabilities and normalizes their values."""
 
-    def validate(self, cmd: Command, caps: Capabilities, state: DeviceState) -> Command:
+    # One case per command; splitting it up would hide that.
+    def validate(self, cmd: Command, caps: Capabilities, state: DeviceState) -> Command:  # noqa: C901, PLR0912
         """Return a normalized command or raise ValueError."""
         match cmd:
             case SetMode(mode=mode):
@@ -161,7 +162,8 @@ def _with_values(state: DeviceState, values: dict[str, Any]) -> DeviceState:
     return dataclasses.replace(state, **values)
 
 
-def optimistic_values(cmd: Command, state: DeviceState) -> dict[str, Any]:
+# One case per command; splitting it up would hide that.
+def optimistic_values(cmd: Command, state: DeviceState) -> dict[str, Any]:  # noqa: C901, PLR0912
     """DeviceState field changes expected once cmd applies (for the hold table)."""
     match cmd:
         case SetPower(on=on):

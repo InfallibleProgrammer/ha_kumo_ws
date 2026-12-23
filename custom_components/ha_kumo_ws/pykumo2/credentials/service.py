@@ -43,6 +43,17 @@ def _pair(unit: UnitCredentials) -> tuple[str, str]:
     return unit.password_b64.reveal(), unit.crypto_serial_hex.reveal()
 
 
+def _refusal(base: UnitCredentials | None, new: UnitCredentials) -> str | None:
+    """Why new can't be merged, before looking at which pair works."""
+    if not new.has_secrets:
+        return "missing_secrets" if base is None else None
+    try:
+        new.validate()
+    except ValueError:
+        return "invalid_credentials"
+    return None
+
+
 class CredentialService:
     """Owns the credential set for one config entry."""
 
@@ -151,57 +162,47 @@ class CredentialService:
     ) -> UnitCredentials | None:
         serial = new.serial
         old = self._data.units.get(serial)
-        if new.has_secrets:
-            try:
-                new.validate()
-            except ValueError:
-                report.rejected[serial] = "invalid_credentials"
-                return None
-        elif old is None or not old.has_secrets:
-            report.rejected[serial] = "missing_secrets"
+        base = old if old is not None and old.has_secrets else None
+        if reason := _refusal(base, new):
+            report.rejected[serial] = reason
             return None
         now = self._clock.now()
-        base = old if old is not None and old.has_secrets else None
-        use_new_pair = new.has_secrets
         candidate = self._combine(base, new, now)
-        kept_old = False
         if base is None:
             candidate = replace(candidate, verified_at=now if verified else new.verified_at)
-        elif use_new_pair and _pair(new) != _pair(base):
-            if verified:
-                candidate = replace(candidate, verified_at=now)
-            elif self._prober is not None and candidate.address:
-                if await self._probe(candidate):
-                    candidate = replace(candidate, verified_at=now)
-                elif await self._probe(base):
-                    candidate = replace(
-                        candidate,
-                        password_b64=base.password_b64,
-                        crypto_serial_hex=base.crypto_serial_hex,
-                        source=base.source,
-                        verified_at=base.verified_at,
-                    )
-                    kept_old = True
-                elif base.verified_at is not None:
-                    report.rejected[serial] = "unverified_candidate"
-                    return None
-                else:
-                    candidate = replace(candidate, verified_at=None)
-            elif base.verified_at is not None:
-                report.rejected[serial] = "unverified_candidate"
-                return None
-            else:
-                candidate = replace(candidate, verified_at=None)
         elif verified:
             candidate = replace(candidate, verified_at=now)
-        if kept_old:
-            report.kept_old_pair.append(serial)
+        elif new.has_secrets and _pair(new) != _pair(base):
+            chosen = await self._choose_pair(base, candidate, now)
+            if chosen is None:
+                report.rejected[serial] = "unverified_candidate"
+                return None
+            if _pair(chosen) == _pair(base):
+                report.kept_old_pair.append(serial)
+            candidate = chosen
         if old is not None and replace(candidate, updated_at=old.updated_at) == old:
             report.unchanged.append(serial)
             return None
         candidate = replace(candidate, updated_at=now)
         (report.updated if old is not None else report.added).append(serial)
         return candidate
+
+    async def _choose_pair(
+        self, base: UnitCredentials, candidate: UnitCredentials, now: float
+    ) -> UnitCredentials | None:
+        """Candidate with the pair the adapter accepts; None keeps a verified base as it is."""
+        if self._prober is not None and candidate.address:
+            if await self._probe(candidate):
+                return replace(candidate, verified_at=now)
+            if await self._probe(base):
+                return replace(
+                    candidate,
+                    password_b64=base.password_b64,
+                    crypto_serial_hex=base.crypto_serial_hex,
+                    source=base.source,
+                    verified_at=base.verified_at,
+                )
+        return None if base.verified_at is not None else replace(candidate, verified_at=None)
 
     @staticmethod
     def _combine(base: UnitCredentials | None, new: UnitCredentials, now: float) -> UnitCredentials:

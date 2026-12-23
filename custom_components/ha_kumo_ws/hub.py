@@ -102,10 +102,10 @@ class KumoHub:
         self.method = SetupMethod.parse(entry.data.get(CONF_SETUP_METHOD)) or SetupMethod.CLOUD_WS
         self.clock = SystemClock()
         self.ledger = CloudCallLedger(self.clock)
-        username = entry.data.get(CONF_USERNAME)
-        password = entry.data.get(CONF_PASSWORD)
-        refresh_token = entry.data.get(CONF_REFRESH_TOKEN)
-        self.has_cloud = bool(username and (password or refresh_token))
+        self.has_cloud = bool(
+            entry.data.get(CONF_USERNAME)
+            and (entry.data.get(CONF_PASSWORD) or entry.data.get(CONF_REFRESH_TOKEN))
+        )
         self.local_capable = self.method is not SetupMethod.CLOUD_WS
         self.policy = RoutingPolicy.for_setup(self.method, self._mode(), has_cloud=self.has_cloud)
         self.devices: dict[str, KumoDevice] = {}
@@ -126,60 +126,66 @@ class KumoHub:
         self.cloud: CloudTransport | None = None
         self.leases: CloudLeaseManager | None = None
         if self.has_cloud:
-            assert username is not None
-            client = cloud_http_client(hass)
-            self.rest = CloudRestClient(client, self.ledger, self.clock)
-            self.tokens = TokenManager(
-                self.rest,
-                username,
-                password,
-                self.clock,
-                refresh_token=refresh_token,
-                on_refresh_token=self._store_refresh_token,
-            )
-            self.rest.bind_tokens(self.tokens)
-            self.socket = CloudSocketSession(
-                self.tokens,
-                self.ledger,
-                self.clock,
-                idle_disconnect=float(self.options[CONF_SOCKET_IDLE_DISCONNECT]),
-                refresh_on_connect=bool(self.options[CONF_REFRESH_ON_CONNECT]),
-            )
-            self.codec = CloudCodec()
-            self.cloud = CloudTransport(self.rest, self.socket, self.codec, self.clock)
-            self.leases = CloudLeaseManager(self.cloud, self.clock)
+            self._build_cloud()
 
         self.credentials: CredentialService | None = None
         self.local: LocalTransport | None = None
         self.addresses: AddressResolver | None = None
         if self.local_capable:
-            provider = None
-            if self.rest is not None and self.socket is not None:
-                provider = CloudCredentialProvider(
-                    CloudInventory(self.rest, self._site_ids),
-                    CryptoSerialSource(self.rest),
-                    PasswordSource(self.socket),
-                    self.clock,
-                )
-            self.credentials = CredentialService(
-                HaCredentialRepository(hass, entry.unique_id or entry.entry_id),
-                provider=provider,
-                prober=SignedProber(),
-                clock=self.clock,
-            )
-            codec = LocalCodec(
-                local_room_temp_offset=bool(self.options[CONF_LOCAL_ROOM_TEMP_OFFSET])
-            )
-            self.local = LocalTransport(codec, client_factory=_local_client, clock=self.clock)
-            self.addresses = AddressResolver(
-                self.credentials,
-                self.local,
-                SubnetScanner(self.credentials),
-                self.clock,
-                cidrs_provider=lambda: list(self._cidrs),
-            )
+            self._build_local()
         self.inventory = UnitInventory(
             self.rest, self.codec, self.credentials, self.ledger, self._site_ids
+        )
+
+    def _build_cloud(self) -> None:
+        """The Kumo Cloud side: REST, sign-in, push socket and commands."""
+        data = self.entry.data
+        client = cloud_http_client(self.hass)
+        self.rest = CloudRestClient(client, self.ledger, self.clock)
+        self.tokens = TokenManager(
+            self.rest,
+            data[CONF_USERNAME],
+            data.get(CONF_PASSWORD),
+            self.clock,
+            refresh_token=data.get(CONF_REFRESH_TOKEN),
+            on_refresh_token=self._store_refresh_token,
+        )
+        self.rest.bind_tokens(self.tokens)
+        self.socket = CloudSocketSession(
+            self.tokens,
+            self.ledger,
+            self.clock,
+            idle_disconnect=float(self.options[CONF_SOCKET_IDLE_DISCONNECT]),
+            refresh_on_connect=bool(self.options[CONF_REFRESH_ON_CONNECT]),
+        )
+        self.codec = CloudCodec()
+        self.cloud = CloudTransport(self.rest, self.socket, self.codec, self.clock)
+        self.leases = CloudLeaseManager(self.cloud, self.clock)
+
+    def _build_local(self) -> None:
+        """The local side: stored credentials, adapter connections and address lookup."""
+        provider = None
+        if self.rest is not None and self.socket is not None:
+            provider = CloudCredentialProvider(
+                CloudInventory(self.rest, self._site_ids),
+                CryptoSerialSource(self.rest),
+                PasswordSource(self.socket),
+                self.clock,
+            )
+        self.credentials = CredentialService(
+            HaCredentialRepository(self.hass, self.entry.unique_id or self.entry.entry_id),
+            provider=provider,
+            prober=SignedProber(),
+            clock=self.clock,
+        )
+        codec = LocalCodec(local_room_temp_offset=bool(self.options[CONF_LOCAL_ROOM_TEMP_OFFSET]))
+        self.local = LocalTransport(codec, client_factory=_local_client, clock=self.clock)
+        self.addresses = AddressResolver(
+            self.credentials,
+            self.local,
+            SubnetScanner(self.credentials),
+            self.clock,
+            cidrs_provider=lambda: list(self._cidrs),
         )
 
     def _mode(self) -> ConnectionMode:
@@ -532,33 +538,43 @@ class KumoHub:
         assert self.credentials is not None and self.local is not None
         for serial in serials:
             unit = self.credentials.get(serial)
-            if unit is None or not unit.has_secrets:
-                continue
-            pair, address = _pair(unit), unit.address
-            known = self._known.get(serial)
-            if known is None or not self.local.has_unit(serial):
-                self.local.add_unit(serial, unit)
-                creds_changed, address_changed = True, False
-                self.services.async_local_route_added(serial)
-            else:
-                creds_changed, address_changed = known[0] != pair, known[1] != address
-                if creds_changed:
-                    self.local.update_credentials(serial, unit)
-                if address_changed:
-                    self.local.update_address(serial, address)
-            self._known[serial] = (pair, address)
-            link = self.links.get(serial)
-            if link is None:
-                if serial not in self.devices:
-                    self.async_spawn(
-                        self._async_add_new_device(self.inventory.stored_device(serial), {}),
-                        f"{serial} add",
-                    )
-                continue
-            if creds_changed:
-                self.async_spawn(link.async_on_credentials_changed(), f"{serial} credentials")
-            elif address_changed:
-                self.async_spawn(link.async_on_address_changed(), f"{serial} address")
+            if unit is not None and unit.has_secrets:
+                self._apply_credentials(self.local, serial, unit)
+
+    @callback
+    def _apply_credentials(self, local: LocalTransport, serial: str, unit: UnitCredentials) -> None:
+        """Hand a unit's stored credentials to its connection, or add the unit."""
+        creds_changed, address_changed = self._update_local(local, serial, unit)
+        link = self.links.get(serial)
+        if link is None:
+            if serial not in self.devices:
+                self.async_spawn(
+                    self._async_add_new_device(self.inventory.stored_device(serial), {}),
+                    f"{serial} add",
+                )
+        elif creds_changed:
+            self.async_spawn(link.async_on_credentials_changed(), f"{serial} credentials")
+        elif address_changed:
+            self.async_spawn(link.async_on_address_changed(), f"{serial} address")
+
+    @callback
+    def _update_local(
+        self, local: LocalTransport, serial: str, unit: UnitCredentials
+    ) -> tuple[bool, bool]:
+        """Update the local client; returns whether the credentials and the address changed."""
+        pair, address = _pair(unit), unit.address
+        known = self._known.get(serial)
+        self._known[serial] = (pair, address)
+        if known is None or not local.has_unit(serial):
+            local.add_unit(serial, unit)
+            self.services.async_local_route_added(serial)
+            return True, False
+        creds_changed, address_changed = known[0] != pair, known[1] != address
+        if creds_changed:
+            local.update_credentials(serial, unit)
+        if address_changed:
+            local.update_address(serial, address)
+        return creds_changed, address_changed
 
     def serial_for_mac(self, mac: str) -> str | None:
         """Serial of the unit or device with this MAC, if it belongs to this entry."""

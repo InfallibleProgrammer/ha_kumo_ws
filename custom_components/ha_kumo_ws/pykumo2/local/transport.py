@@ -131,7 +131,8 @@ class LocalTransport:
             bus = self._buses[serial] = AsyncCn105Bus(client, serial, clock=self._clock)
         return bus
 
-    async def async_fetch(self, serial: str, nodes: frozenset[Node]) -> StatePatch:
+    # Not simplified yet: the local adapter code needs tests first.
+    async def async_fetch(self, serial: str, nodes: frozenset[Node]) -> StatePatch:  # noqa: C901
         """Read ``nodes`` on one connection. A failed status read is raised."""
         client = self._client(serial)
         values: dict[str, Any] = {}
