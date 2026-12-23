@@ -38,6 +38,25 @@ def test_confirmed_hold_then_conflict_is_released_on_expiry() -> None:
     assert table.pop_recheck(S) is False
 
 
+def test_stale_status_between_matching_ones_is_forgotten() -> None:
+    table = HoldTable()
+    table.add(S, {"power": False}, ttl=10, now=0)
+    assert table.filter(S, {"power": False}, now=1) == {"power": False}
+    assert table.filter(S, {"power": True}, now=2) == {}
+    assert table.filter(S, {"power": False}, now=3) == {"power": False}
+    assert table.conflict_deadline(S) is None
+    assert table.expire(S, now=10) == {}
+    assert table.pop_recheck(S) is False
+
+
+def test_change_after_a_forgotten_stale_status_is_released_on_expiry() -> None:
+    table = HoldTable()
+    table.add(S, {"power": False}, ttl=10, now=0)
+    for now, power in enumerate((False, True, False, True), start=1):
+        table.filter(S, {"power": power}, now=now)
+    assert table.expire(S, now=10) == {"power": True}
+
+
 def test_in_flight_hold_never_expires_until_extended() -> None:
     table = HoldTable()
     token = table.add(S, {"power": True}, ttl=5, now=0, in_flight=True)

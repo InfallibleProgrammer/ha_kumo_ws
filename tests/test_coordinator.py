@@ -133,6 +133,33 @@ async def test_change_the_unit_never_takes_is_undone(
     assert _office(hass) == ("heat", 21)
 
 
+@pytest.mark.parametrize(
+    ("statuses", "shown"),
+    [
+        pytest.param((0, 1, 0), "off", id="old status in between"),
+        pytest.param((0, 1), "heat", id="turned on at the unit"),
+    ],
+)
+async def test_last_status_counts_after_turning_off(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    setup: Setup,
+    kumo: FakeKumo,
+    statuses: tuple[int, ...],
+    shown: str,
+) -> None:
+    await setup()
+    await hass.services.async_call(
+        "climate", "turn_off", {"entity_id": "climate.office"}, blocking=True
+    )
+    for power in statuses:
+        kumo.push(OFFICE, power=power, operationMode="heat" if power else "off")
+        await hass.async_block_till_done()
+        assert _office(hass)[0] == "off"
+    await pass_time(hass, freezer, 11)
+    assert _office(hass)[0] == shown
+
+
 async def test_local_change_the_unit_never_takes_is_undone(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
