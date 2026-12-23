@@ -172,7 +172,7 @@ async def test_failure_says_what_went_wrong(
     await unit.finish(error=error)
     raised = call.exception()
     assert isinstance(raised, HomeAssistantError) and raised.translation_key == key
-    assert "without a waiting caller" not in caplog.text
+    assert "without a waiting caller" not in caplog.text and "Traceback" not in caplog.text
 
 
 # --- cancelled callers, such as a script that is stopped or restarted ------------------------
@@ -287,21 +287,32 @@ def _broken(_state: Any) -> Command:
     raise RuntimeError
 
 
+def _rejected(_state: Any) -> Command:
+    raise ValueError
+
+
 @pytest.mark.parametrize(
     ("bad", "error"),
-    [(SetVane(VaneDirection.VERTICAL), ServiceValidationError), (_broken, HomeAssistantError)],
-    ids=["refused", "crashed"],
+    [
+        (SetVane(VaneDirection.VERTICAL), ServiceValidationError),
+        (_rejected, ServiceValidationError),
+        (_broken, HomeAssistantError),
+    ],
+    ids=["refused", "rejected", "crashed"],
 )
 async def test_command_that_cannot_be_sent_does_not_block_the_next(
     unit: Unit,
     coordinator: KumoDeviceCoordinator,
+    caplog: pytest.LogCaptureFixture,
     bad: Command | Callable[[Any], Command],
     error: type[Exception],
 ) -> None:
+    """A crash in our own code is logged with its traceback; a refused command is not."""
     first, second = unit.start(coordinator.async_execute(bad)), unit.fan("low")
     await unit.finish()
     assert type(first.exception()) is error
     assert second.done() and unit.sent == [{"fanSpeed": "low"}]
+    assert ("Traceback" in caplog.text) is (bad is _broken)
 
 
 async def test_nothing_is_sent_during_an_exclusive_job(

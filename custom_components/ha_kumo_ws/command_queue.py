@@ -99,7 +99,10 @@ class CommandQueue:
                 await self._send(_merged(list(delivery.calls.values())))
             except HomeAssistantError as err:
                 return err
+            except (KumoError, ValueError) as err:
+                return command_error(err)
             except Exception as err:
+                _LOGGER.exception("Unexpected error in a command for %s", self._serial)
                 return command_error(err)
             return None
 
