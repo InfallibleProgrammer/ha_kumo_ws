@@ -2,7 +2,7 @@
 
 import asyncio
 import logging
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 import probatio
@@ -169,10 +169,6 @@ class KumoOptionsFlow(OptionsFlowWithReload):
             for serial, device in sorted(hub.devices.items())
         }
 
-    async def _async_unit_options(self) -> list[SelectOptionDict]:
-        labels = await self._async_unit_labels()
-        return [SelectOptionDict(value=serial, label=label) for serial, label in labels.items()]
-
     def _finish_unchanged(self) -> ConfigFlowResult:
         """End without touching options, so the entry is not reloaded."""
         return self.async_create_entry(data=dict(self.config_entry.options))
@@ -238,10 +234,8 @@ class KumoOptionsFlow(OptionsFlowWithReload):
                     return await self.async_step_network_pin()
                 return await self._async_network_done()
         schema: dict[probatio.Marker, Any] = {probatio.Optional(CONF_CIDRS): CIDR_LIST}
-        if units := await self._async_unit_options():
-            schema[probatio.Optional(CONF_UNIT)] = SelectSelector(
-                SelectSelectorConfig(options=units)
-            )
+        if labels := await self._async_unit_labels():
+            schema[probatio.Optional(CONF_UNIT)] = _unit_picker(labels)
         schema[probatio.Required(CONF_RESCAN, default=False)] = BooleanSelector()
         pins = [f"{s} = {ip}" for s, ip in sorted(current[CONF_IP_OVERRIDES].items())]
         return self.async_show_form(
@@ -386,12 +380,9 @@ class KumoOptionsFlow(OptionsFlowWithReload):
             f"{labels.get(serial, serial)} = {value.get(CONF_RT_ENTITY)}"
             for serial, value in sorted(self._current()[CONF_REMOTE_TEMP].items())
         ]
-        units = [SelectOptionDict(value=serial, label=label) for serial, label in labels.items()]
         return self.async_show_form(
             step_id="remote_temp",
-            data_schema=probatio.Schema(
-                {probatio.Required(CONF_UNIT): SelectSelector(SelectSelectorConfig(options=units))}
-            ),
+            data_schema=probatio.Schema({probatio.Required(CONF_UNIT): _unit_picker(labels)}),
             description_placeholders={"mapped": summarize(mapped)},
         )
 
@@ -403,22 +394,8 @@ class KumoOptionsFlow(OptionsFlowWithReload):
         mapping = {k: dict(v) for k, v in current[CONF_REMOTE_TEMP].items()}
         unit = self.hass.config.units.temperature_unit
         if user_input is not None:
-            if entity_id := user_input.get(CONF_RT_ENTITY):
-                entry = {
-                    CONF_RT_ENTITY: entity_id,
-                    CONF_RT_LOST_AFTER: round(float(user_input[CONF_RT_LOST_AFTER]) * 60),
-                }
-                if self._local_capable:
-                    entry[CONF_RT_INTERVAL] = int(user_input[CONF_RT_INTERVAL])
-                    entry[CONF_RT_MANAGE_SOURCE] = bool(user_input[CONF_RT_MANAGE_SOURCE])
-                if not user_input[CONF_RT_STALE_AUTO]:
-                    entry[CONF_RT_STALE_AFTER] = round(float(user_input[CONF_RT_STALE_AFTER]) * 60)
-                if self._has_cloud:
-                    entry |= {
-                        key: _control_value(key, value, unit)
-                        for key, value in user_input[CONF_RS_SECTION].items()
-                    }
-                mapping[self._serial] = entry
+            if user_input.get(CONF_RT_ENTITY):
+                mapping[self._serial] = self._remote_temp_stored(user_input, unit)
             else:
                 mapping.pop(self._serial, None)
             return self.async_create_entry(data={**current, CONF_REMOTE_TEMP: mapping})
@@ -428,6 +405,28 @@ class KumoOptionsFlow(OptionsFlowWithReload):
         if entity_id := existing.get(CONF_RT_ENTITY):
             gap = await async_longest_report_gap(self.hass, entity_id)
         auto = auto_stale_after(gap)
+        suggested: dict[str, Any] = {
+            CONF_RT_ENTITY: existing.get(CONF_RT_ENTITY),
+            CONF_RT_INTERVAL: existing.get(CONF_RT_INTERVAL, DEFAULT_RT_INTERVAL),
+            CONF_RT_MANAGE_SOURCE: existing.get(CONF_RT_MANAGE_SOURCE, True),
+            CONF_RS_SECTION: _controls_display(RS_KEYS, existing, unit),
+            CONF_RT_STALE_AUTO: CONF_RT_STALE_AFTER not in existing,
+            CONF_RT_STALE_AFTER: round(existing.get(CONF_RT_STALE_AFTER, auto) / 60),
+            CONF_RT_LOST_AFTER: round(existing.get(CONF_RT_LOST_AFTER, DEFAULT_RT_LOST_AFTER) / 60),
+        }
+        return self.async_show_form(
+            step_id="remote_temp_unit",
+            data_schema=self.add_suggested_values_to_schema(
+                self._remote_temp_schema(unit), suggested
+            ),
+            description_placeholders={
+                "unit": labels.get(self._serial, self._serial),
+                "gap": "unknown" if gap is None else f"{gap / 60:.0f} min",
+                "auto": f"{auto / 60:.0f} min",
+            },
+        )
+
+    def _remote_temp_schema(self, unit: str) -> probatio.Schema:
         fields: dict[probatio.Marker, Any] = {
             probatio.Optional(CONF_RT_ENTITY): EntitySelector(
                 EntitySelectorConfig(domain="sensor", device_class=SensorDeviceClass.TEMPERATURE)
@@ -438,35 +437,29 @@ class KumoOptionsFlow(OptionsFlowWithReload):
             fields[probatio.Required(CONF_RT_MANAGE_SOURCE)] = BooleanSelector()
         fields[probatio.Required(CONF_RT_STALE_AUTO)] = BooleanSelector()
         fields[probatio.Required(CONF_RT_STALE_AFTER)] = _minutes(
-            RT_STALE_MIN // 60, RT_STALE_MAX // 60
+            RT_STALE_MIN / 60, RT_STALE_MAX / 60
         )
         fields[probatio.Required(CONF_RT_LOST_AFTER)] = _minutes(1, 120)
         if self._has_cloud:
             fields[probatio.Required(CONF_RS_SECTION)] = section(
-                probatio.Schema(
-                    {probatio.Required(key): _control_selector(key, unit) for key in RS_KEYS}
-                ),
-                {"collapsed": True},
+                _controls_schema(RS_KEYS, unit), {"collapsed": True}
             )
-        schema = probatio.Schema(fields)
-        suggested: dict[str, Any] = {
-            CONF_RT_ENTITY: existing.get(CONF_RT_ENTITY),
-            CONF_RT_INTERVAL: existing.get(CONF_RT_INTERVAL, DEFAULT_RT_INTERVAL),
-            CONF_RT_MANAGE_SOURCE: existing.get(CONF_RT_MANAGE_SOURCE, True),
-            CONF_RS_SECTION: {key: _control_display(key, existing, unit) for key in RS_KEYS},
-            CONF_RT_STALE_AUTO: CONF_RT_STALE_AFTER not in existing,
-            CONF_RT_STALE_AFTER: round(existing.get(CONF_RT_STALE_AFTER, auto) / 60),
-            CONF_RT_LOST_AFTER: round(existing.get(CONF_RT_LOST_AFTER, DEFAULT_RT_LOST_AFTER) / 60),
+        return probatio.Schema(fields)
+
+    def _remote_temp_stored(self, user_input: Mapping[str, Any], unit: str) -> dict[str, Any]:
+        """Form values as stored: Celsius and seconds."""
+        stored: dict[str, Any] = {
+            CONF_RT_ENTITY: user_input[CONF_RT_ENTITY],
+            CONF_RT_LOST_AFTER: round(float(user_input[CONF_RT_LOST_AFTER]) * 60),
         }
-        return self.async_show_form(
-            step_id="remote_temp_unit",
-            data_schema=self.add_suggested_values_to_schema(schema, suggested),
-            description_placeholders={
-                "unit": labels.get(self._serial, self._serial),
-                "gap": "unknown" if gap is None else f"{gap / 60:.0f} min",
-                "auto": f"{auto / 60:.0f} min",
-            },
-        )
+        if self._local_capable:
+            stored[CONF_RT_INTERVAL] = int(user_input[CONF_RT_INTERVAL])
+            stored[CONF_RT_MANAGE_SOURCE] = bool(user_input[CONF_RT_MANAGE_SOURCE])
+        if not user_input[CONF_RT_STALE_AUTO]:
+            stored[CONF_RT_STALE_AFTER] = round(float(user_input[CONF_RT_STALE_AFTER]) * 60)
+        if self._has_cloud:
+            stored |= _controls_stored(user_input[CONF_RS_SECTION], unit)
+        return stored
 
     async def async_step_fan_park(
         self, user_input: dict[str, Any] | None = None
@@ -489,9 +482,8 @@ class KumoOptionsFlow(OptionsFlowWithReload):
             for serial, label in labels.items()
             if ControlOptions.from_options(units.get(serial, defaults)).active
         ]
-        choices = [SelectOptionDict(value=serial, label=label) for serial, label in labels.items()]
         schema = control_defaults_schema().extend(
-            {probatio.Optional(CONF_UNIT): SelectSelector(SelectSelectorConfig(options=choices))}
+            {probatio.Optional(CONF_UNIT): _unit_picker(labels)}
         )
         return self.async_show_form(
             step_id="fan_park",
@@ -517,29 +509,23 @@ class KumoOptionsFlow(OptionsFlowWithReload):
                 or flat[CONF_FP_ENABLED]
                 or ControlOptions.from_options(defaults).active
             ):
-                parks[self._serial] = {
-                    key: _control_value(key, value, unit) for key, value in flat.items()
-                }
+                parks[self._serial] = _controls_stored(flat, unit)
             else:
                 parks.pop(self._serial, None)
             return self.async_create_entry(data={**current, CONF_FAN_PARK: parks})
         existing = parks.get(self._serial, defaults)
-        fields: dict[probatio.Marker, Any] = {
-            probatio.Optional(CONF_FP_USE_DEFAULTS, default=False): BooleanSelector()
-        }
-        for name, keys in FP_SECTIONS.items():
-            fields[probatio.Required(name)] = section(
-                probatio.Schema(
-                    {probatio.Required(key): _control_selector(key, unit) for key in keys}
-                )
-            )
-        schema = probatio.Schema(fields)
+        schema = probatio.Schema(
+            {
+                probatio.Optional(CONF_FP_USE_DEFAULTS, default=False): BooleanSelector(),
+                **{
+                    probatio.Required(name): section(_controls_schema(keys, unit))
+                    for name, keys in FP_SECTIONS.items()
+                },
+            }
+        )
         suggested: dict[str, Any] = {
             CONF_FP_USE_DEFAULTS: self._serial not in parks,
-            **{
-                name: {key: _control_display(key, existing, unit) for key in keys}
-                for name, keys in FP_SECTIONS.items()
-            },
+            **{name: _controls_display(keys, existing, unit) for name, keys in FP_SECTIONS.items()},
         }
         labels = await self._async_device_labels()
         return self.async_show_form(
@@ -683,6 +669,16 @@ class KumoOptionsFlow(OptionsFlowWithReload):
         )
 
 
+def _unit_picker(labels: Mapping[str, str]) -> SelectSelector:
+    return SelectSelector(
+        SelectSelectorConfig(
+            options=[
+                SelectOptionDict(value=serial, label=label) for serial, label in labels.items()
+            ]
+        )
+    )
+
+
 def _delta(celsius: float, unit: str) -> float:
     return round(TemperatureDeltaConverter.convert(celsius, UnitOfTemperature.CELSIUS, unit), 2)
 
@@ -707,15 +703,7 @@ def _control_selector(key: str, unit: str) -> BooleanSelector | NumberSelector:
             )
         )
     if key in _MINUTES:
-        return NumberSelector(
-            NumberSelectorConfig(
-                min=low / 60,
-                max=high / 60,
-                step=1,
-                unit_of_measurement="min",
-                mode=NumberSelectorMode.BOX,
-            )
-        )
+        return _minutes(low / 60, high / 60)
     return _seconds(int(low), int(high))
 
 
@@ -740,7 +728,19 @@ def _control_value(key: str, value: Any, unit: str) -> Any:
     return round(float(value) * 60) if key in _MINUTES else round(float(value))
 
 
-def _minutes(minimum: int, maximum: int) -> NumberSelector:
+def _controls_schema(keys: Iterable[str], unit: str) -> probatio.Schema:
+    return probatio.Schema({probatio.Required(key): _control_selector(key, unit) for key in keys})
+
+
+def _controls_display(keys: Iterable[str], stored: Mapping[str, Any], unit: str) -> dict[str, Any]:
+    return {key: _control_display(key, stored, unit) for key in keys}
+
+
+def _controls_stored(values: Mapping[str, Any], unit: str) -> dict[str, Any]:
+    return {key: _control_value(key, value, unit) for key, value in values.items()}
+
+
+def _minutes(minimum: float, maximum: float) -> NumberSelector:
     return NumberSelector(
         NumberSelectorConfig(
             min=minimum,

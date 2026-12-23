@@ -11,6 +11,7 @@ import httpx
 import pytest
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import section
 from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.ha_kumo_ws.const import DOMAIN
@@ -88,8 +89,14 @@ async def load_entry(hass: HomeAssistant, kumo: FakeKumo) -> AsyncIterator[LoadE
 
 
 def suggested(result: Any) -> dict[str, Any]:
-    """What a form's fields are filled in with."""
-    return {
-        str(marker): (marker.description or {}).get("suggested_value")
-        for marker in result["data_schema"].schema
-    }
+    """What a form's fields are filled in with; a section is a dict of its own fields."""
+
+    def filled(schema: Any) -> dict[str, Any]:
+        return {
+            str(marker): filled(field.schema)
+            if isinstance(field, section)
+            else (marker.description or {}).get("suggested_value")
+            for marker, field in schema.schema.items()
+        }
+
+    return filled(result["data_schema"])
