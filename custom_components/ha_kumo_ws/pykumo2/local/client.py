@@ -21,6 +21,7 @@ from ..errors import (
     LocalProtocolError,
     LocalTimeoutError,
 )
+from ..util.redact import short_serial
 from .const import (
     CONNECT_TIMEOUT,
     DEVICE_AUTHENTICATION_ERROR,
@@ -31,6 +32,7 @@ from .const import (
     SET_OUT_OF_BOUNDS,
 )
 from .signing import compute_token
+from .wire_log import loggable
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -335,15 +337,18 @@ class LocalUnitClient:
             sock_connect=self._timeouts[0],
             sock_read=self._timeouts[1],
         )
+        started = self._clock.monotonic()
         try:
             async with session.put(url, data=body, headers=_HEADERS, timeout=timeout) as resp:
                 raw = await resp.read()
                 status = resp.status
         except Exception as exc:
+            self._log_exchange(body, type(exc).__name__, started)
             mapped = _map_transport(exc)
             if mapped is None:
                 raise
             raise mapped from None
+        self._log_exchange(body, f"HTTP {status}", started, raw)
         payload = _decode_body(raw)
         if not 200 <= status < 300:
             raise LocalProtocolError("http_error")
@@ -387,6 +392,18 @@ class LocalUnitClient:
         # The session is dropped either way.
         except Exception as exc:  # noqa: BLE001
             self._log("-", exc, final=False)
+
+    def _log_exchange(self, body: bytes, result: str, started: float, reply: bytes = b"") -> None:
+        if not _LOGGER.isEnabledFor(logging.DEBUG):
+            return
+        _LOGGER.debug(
+            "adapter %s: %s -> %s in %.0f ms %s",
+            short_serial(self._creds.serial),
+            loggable(body),
+            result,
+            (self._clock.monotonic() - started) * 1000,
+            loggable(reply) if reply else "",
+        )
 
     def _log(self, path: str, exc: BaseException, *, final: bool) -> None:
         log = _LOGGER.warning if final else _LOGGER.debug
