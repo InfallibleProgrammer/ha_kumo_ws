@@ -44,6 +44,7 @@ class FakeKumo:
         self.commands: list[dict[str, Any]] = []
         self.models: dict[str, str] = {}
         self.crypto: dict[str, str] = {}  # crypto serials, part of the local credentials
+        self.gives_refresh_token = True
         self.down = False
         self.command_status = 200
 
@@ -77,7 +78,8 @@ class FakeKumo:
 
     def _tokens(self) -> dict[str, str]:
         self.issued.append(jwt())
-        return {"access": jwt(1200), "refresh": self.issued[-1]}
+        tokens = {"access": jwt(1200), "refresh": self.issued[-1]}
+        return tokens if self.gives_refresh_token else {"access": tokens["access"]}
 
 
 def credentials(serial: str, address: str = "192.0.2.10") -> UnitCredentials:

@@ -1,6 +1,6 @@
 """The hub: which units it finds, and which background services it runs for them."""
 
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable
 from datetime import timedelta
 from typing import Any
 from unittest.mock import AsyncMock, patch
@@ -16,7 +16,6 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from custom_components.ha_kumo_ws.cn105_task import Cn105Poller
 from custom_components.ha_kumo_ws.const import DOMAIN
 from custom_components.ha_kumo_ws.coordinator import KumoDeviceCoordinator
-from custom_components.ha_kumo_ws.pykumo2.credentials.models import UnitCredentials
 from custom_components.ha_kumo_ws.pykumo2.domain.enums import HvacMode, TempSource
 from custom_components.ha_kumo_ws.pykumo2.errors import AuthenticationError
 from custom_components.ha_kumo_ws.remote_steer import SetpointSteerer, SteerRecords
@@ -24,7 +23,7 @@ from custom_components.ha_kumo_ws.remote_temp import RemoteTempFeeder, SourceRec
 from custom_components.ha_kumo_ws.smart_control import ParkRecords, SmartController
 from custom_components.ha_kumo_ws.storage import async_save_units
 
-from .conftest import PACKAGE
+from .conftest import PACKAGE, PASSWORDS
 from .kumo import (
     BEDROOM,
     CRYPTO,
@@ -43,31 +42,12 @@ SENSOR = "sensor.room"
 ENTRY_ID = "entry"
 GONE = "SERIAL-GONE"
 DAY = 86401
-PASSWORDS = f"{PACKAGE}.pykumo2.cloud.socket.CloudSocketSession.request_adapter_status"
 
 type Setup = Callable[..., Awaitable[MockConfigEntry]]
 
 
 def _report(hass: HomeAssistant, value: str = "19") -> None:
     hass.states.async_set(SENSOR, value, {"unit_of_measurement": "°C"}, force_update=True)
-
-
-@pytest.fixture
-def adapters(kumo: FakeKumo) -> Iterator[dict[str, FakeAdapter]]:
-    """The local adapters the hub connected to, by serial."""
-    made: dict[str, FakeAdapter] = {}
-
-    def connect(address: str, creds: UnitCredentials) -> FakeAdapter:
-        made[creds.serial] = FakeAdapter(address, creds)
-        return made[creds.serial]
-
-    with (
-        patch(f"{PACKAGE}.hub._local_client", connect),
-        patch(f"{PACKAGE}.hub.SignedProber.probe", AsyncMock(return_value=True)),
-        patch(f"{PACKAGE}.adapters.discovery.fingerprint_scan", AsyncMock(return_value=[])),
-        patch(PASSWORDS, AsyncMock(return_value={})),
-    ):
-        yield made
 
 
 @pytest.fixture
