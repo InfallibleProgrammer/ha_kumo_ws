@@ -136,7 +136,8 @@ class UnitServices:
         entity_id = mapping.get(CONF_RT_ENTITY)
         lost_after = float(mapping.get(CONF_RT_LOST_AFTER) or DEFAULT_RT_LOST_AFTER)
         steer = self._wants_steering(serial)
-        if self.steer_records.pending(serial) and not (steer and entity_id):
+        if not (steer and entity_id):
+            # Without a restore owed, this only forgets the old target.
             self._hub.async_spawn(
                 async_restore_targets(coordinator, self.steer_records),
                 f"{serial} setpoint restore",

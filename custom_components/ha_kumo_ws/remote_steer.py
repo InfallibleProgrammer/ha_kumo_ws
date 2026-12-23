@@ -109,6 +109,7 @@ async def async_restore_targets(coordinator: KumoDeviceCoordinator, records: Ste
             break
         await asyncio.sleep(RESTORE_RETRY_S)
     await records.async_clear_written(serial)
+    await records.async_forget_targets(serial)
 
 
 class SetpointSteerer(UnitController):

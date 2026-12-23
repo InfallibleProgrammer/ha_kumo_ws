@@ -111,6 +111,13 @@ class SteerRecords:
     def delay_save(self) -> None:
         self._store.async_delay_save(self._raw, 60)
 
+    async def async_forget_targets(self, serial: str) -> None:
+        """Steering is off: next time, start from the target the unit has by then."""
+        record = self._data.get(serial)
+        if record is not None and record.targets != empty_sides():
+            record.targets = empty_sides()
+            await self.async_save()
+
     async def async_clear_written(self, serial: str) -> None:
         if (record := self._data.get(serial)) is not None and record.pending:
             record.written = empty_sides()

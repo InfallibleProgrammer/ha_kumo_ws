@@ -409,3 +409,44 @@ async def test_rejected_login_during_refresh_raises_a_repair(
     assert _login_repair(hass)
     await pass_time(hass, freezer, DAY)
     assert not _login_repair(hass)
+
+
+# --- steering turned off and on again ------------------------------------------------------
+
+
+@pytest.mark.parametrize("pending", [False, True], ids=["restored", "restore owed"])
+async def test_steering_starts_from_the_current_target_after_it_was_off(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, setup: Setup, kumo: FakeKumo, pending: bool
+) -> None:
+    """What was learned is kept, but not a target from weeks ago."""
+    records = SteerRecords(hass, ENTRY_ID)
+    record = records.record(BEDROOM)
+    record.targets["heat"], record.bias["heat"], record.n["heat"] = 19.0, 1.0, 1200.0
+    record.written["heat"] = 21.0 if pending else None
+    await records.async_save()
+    entry = await setup()  # steering is off
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert _climate(hass, "bedroom")["temperature"] == (19 if pending else 21)
+
+    kumo.adapter["spHeat"] = 23  # set by hand since
+    kumo.commands.clear()
+    hass.config_entries.async_update_entry(entry, options={"remote_temp": _sensor_for(BEDROOM)})
+    await reload(hass, entry)
+    assert _climate(hass, "bedroom")["temperature"] == 23
+    assert [c["commands"]["spHeat"] for c in kumo.commands] == [24]
+
+
+async def test_steering_keeps_its_target_over_a_reload(
+    hass: HomeAssistant, setup: Setup, kumo: FakeKumo
+) -> None:
+    """The cloud can still report the shifted setpoint for a moment."""
+    entry = await setup(remote_temp=_sensor_for(BEDROOM))
+    await hass.services.async_call(
+        "climate",
+        "set_temperature",
+        {"entity_id": "climate.bedroom", "temperature": 19},
+        blocking=True,
+    )
+    kumo.adapter["spHeat"] = 20.5
+    await reload(hass, entry)
+    assert _climate(hass, "bedroom")["temperature"] == 19
