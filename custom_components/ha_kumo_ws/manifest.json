@@ -5,7 +5,7 @@
     "recorder"
   ],
   "codeowners": [
-    "@EnumC"
+    "@InfallibleProgrammer"
   ],
   "config_flow": true,
   "dependencies": [
