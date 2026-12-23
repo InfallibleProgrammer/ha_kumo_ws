@@ -438,7 +438,8 @@ async def test_long_list_of_skipped_units_is_shortened(
     backup["units"] += [{"serial": f"BAD{i}"} for i in range(12)]
     result = await _start(hass, "import_backup")
     result = await _next(hass, result, backup=json.dumps(backup))
-    assert result["description_placeholders"]["skipped"].endswith("(+2)")
+    skipped = result["description_placeholders"]["skipped"]
+    assert skipped.count("BAD") == 10 and skipped.endswith("(+2)")
 
 
 async def test_setup_can_continue_with_the_units_that_were_fetched(
