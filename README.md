@@ -231,7 +231,7 @@ Please report vulnerabilities privately as described in the [security policy](SE
 
 ## Development
 
-The integration lives in `custom_components/ha_kumo_ws/`. The protocol client, `pykumo2/`, holds the cloud REST and socket client, the local adapter client and the state model.
+The integration lives in `custom_components/ha_kumo_ws/`. The protocol client, `pykumo2/`, holds the cloud REST and socket client, the local adapter client and the state model. Python files stay at 800 lines or fewer, which CI checks.
 
 ```bash
 uv sync                                  # dev environment (Home Assistant 2026.12.3)
