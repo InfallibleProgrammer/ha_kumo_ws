@@ -15,6 +15,7 @@ from ..domain.state import DeviceState, StatePatch
 from ..errors import CredentialsMissingError, LocalError
 from ..transport import Node, TransportKind
 from ..util.coerce import dig
+from ..util.redact import short_serial
 from .client import LocalUnitClient
 from .cn105.bus import AsyncCn105Bus
 from .codec import POSSIBLE_SENSORS, LocalCodec
@@ -128,7 +129,9 @@ class LocalTransport:
         client = self._client(serial)
         bus = self._buses.get(serial)
         if bus is None:
-            bus = self._buses[serial] = AsyncCn105Bus(client, serial, clock=self._clock)
+            bus = self._buses[serial] = AsyncCn105Bus(
+                client, short_serial(serial), clock=self._clock
+            )
         return bus
 
     # Not simplified yet: the local adapter code needs tests first.
@@ -276,7 +279,7 @@ class LocalTransport:
     def _skip(self, serial: str, node: str, exc: BaseException) -> None:
         _LOGGER.warning(
             "local fetch skipped serial=%s node=%s error=%s",
-            serial,
+            short_serial(serial),
             node,
             type(exc).__name__,
         )

@@ -14,6 +14,7 @@ from aiohttp import ClientSession, ClientTimeout
 
 from ..credentials.models import UnitCredentials
 from ..errors import LocalError
+from ..util.redact import short_serial
 from .client import LocalUnitClient
 from .const import DEVICE_AUTHENTICATION_ERROR
 
@@ -172,5 +173,5 @@ async def match_units(
     await asyncio.gather(*(probe(address) for address in addresses))
     missed = [serial for serial in serials if serial not in found]
     if missed:
-        _LOGGER.info("unmatched serials=%s", ",".join(missed))
+        _LOGGER.info("unmatched serials=%s", ",".join(map(short_serial, missed)))
     return found

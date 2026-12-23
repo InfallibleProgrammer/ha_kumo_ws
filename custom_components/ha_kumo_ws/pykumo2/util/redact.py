@@ -43,3 +43,8 @@ def redact(obj: Any) -> Any:
 def redact_url(url: str) -> str:
     """Mask the m= signature query parameter."""
     return _M_PARAM.sub(rf"\g<1>{REDACTED}", url)
+
+
+def short_serial(serial: str) -> str:
+    """The end of a serial number: enough to tell units apart in a log."""
+    return f"…{serial[-4:]}"
