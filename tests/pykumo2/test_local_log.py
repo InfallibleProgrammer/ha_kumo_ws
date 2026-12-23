@@ -2,14 +2,10 @@
 
 import json
 import logging
-from collections.abc import Awaitable, Callable
 from typing import Any
 
 import pytest
-from aiohttp import web
-from aiohttp.test_utils import TestServer
 
-from custom_components.ha_kumo_ws.pykumo2.credentials.models import Secret, UnitCredentials
 from custom_components.ha_kumo_ws.pykumo2.errors import LocalConnectionError, LocalError
 from custom_components.ha_kumo_ws.pykumo2.local.client import LocalUnitClient
 from custom_components.ha_kumo_ws.pykumo2.local.codec import LocalCodec
@@ -18,28 +14,11 @@ from custom_components.ha_kumo_ws.pykumo2.local.transport import LocalTransport
 from custom_components.ha_kumo_ws.pykumo2.local.wire_log import loggable
 from custom_components.ha_kumo_ws.pykumo2.util.redact import REDACTED
 
-SERIAL = "1234P567890ABCD"
-CREDS = UnitCredentials(SERIAL, Secret("cGFzc3dvcmQ="), Secret("0123456789abcdef01"))
+from .conftest import StartAdapter
+from .http_adapter import BUSY, CREDS, REJECTED, SERIAL
+
 QUERY = b'{"c":{"indoorUnit":{"status":{}}}}'
 LOGGER = "custom_components.ha_kumo_ws"
-
-type Adapter = Callable[[bytes, int], Awaitable[LocalUnitClient]]
-
-
-@pytest.fixture
-def adapter(socket_enabled: None, aiohttp_server: Any) -> Adapter:
-    """Start an adapter that always gives the same answer; returns a client for it."""
-
-    async def _start(reply: bytes, status: int = 200) -> LocalUnitClient:
-        async def answer(request: web.Request) -> web.Response:
-            return web.Response(body=reply, status=status)
-
-        app = web.Application()
-        app.router.add_put("/api", answer)
-        server: TestServer = await aiohttp_server(app)
-        return LocalUnitClient(f"{server.host}:{server.port}", CREDS, retry_rejected=False)
-
-    return _start
 
 
 def _reply(value: Any) -> bytes:
@@ -47,10 +26,11 @@ def _reply(value: Any) -> bytes:
 
 
 async def test_request_and_reply_are_logged(
-    adapter: Adapter, caplog: pytest.LogCaptureFixture
+    start_adapter: StartAdapter, caplog: pytest.LogCaptureFixture
 ) -> None:
     caplog.set_level(logging.DEBUG, LOGGER)
-    client = await adapter(_reply({"r": {"indoorUnit": {"status": {"mode": "heat"}}}}), 200)
+    adapter = await start_adapter(nodes={"indoorUnit": {"status": {"mode": "heat"}}})
+    client = LocalUnitClient(adapter.address, CREDS)
     await client.request(QUERY)
     assert "adapter …ABCD: " in caplog.text
     assert QUERY.decode() in caplog.text
@@ -61,24 +41,24 @@ async def test_request_and_reply_are_logged(
 
 
 @pytest.mark.parametrize(
-    ("reply", "status", "logged"),
+    ("reply", "logged"),
     [
-        (b'{"_api_error":"device_authentication_error"}', 200, "device_authentication_error"),
-        (b'{"_api_error":"serializer_error"}', 200, "serializer_error"),
-        (b'{"r":{"adapter":"__no_memory"}}', 200, "__no_memory"),
-        (b'{"r":{}}', 500, "HTTP 500"),
-        (b"<html>MyWifi</html>", 200, "<19 bytes, not JSON>"),
+        (REJECTED, "device_authentication_error"),
+        (BUSY, "serializer_error"),
+        ({"r": {"adapter": "__no_memory"}}, "__no_memory"),
+        (500, "HTTP 500"),
+        (b"<html>MyWifi</html>", "<19 bytes, not JSON>"),
     ],
 )
 async def test_a_reply_that_is_an_error_is_logged_too(
-    adapter: Adapter,
+    start_adapter: StartAdapter,
     caplog: pytest.LogCaptureFixture,
-    reply: bytes,
-    status: int,
+    reply: Any,
     logged: str,
 ) -> None:
     caplog.set_level(logging.DEBUG, LOGGER)
-    client = await adapter(reply, status)
+    adapter = await start_adapter([reply])
+    client = LocalUnitClient(adapter.address, CREDS, retry_rejected=False)
     with pytest.raises(LocalError):
         await client.request(QUERY)
     assert logged in caplog.text
@@ -97,19 +77,21 @@ async def test_a_missing_reply_is_logged_without_the_address(
 
 
 async def test_nothing_is_logged_without_debug_logging(
-    adapter: Adapter, caplog: pytest.LogCaptureFixture
+    start_adapter: StartAdapter, caplog: pytest.LogCaptureFixture
 ) -> None:
     caplog.set_level(logging.INFO, LOGGER)
-    client = await adapter(b'{"r":{}}', 200)
-    await client.request(QUERY)
+    adapter = await start_adapter()
+    await LocalUnitClient(adapter.address, CREDS).request(QUERY)
     assert "adapter" not in caplog.text
 
 
 async def test_a_skipped_read_does_not_log_the_whole_serial(
-    adapter: Adapter, caplog: pytest.LogCaptureFixture
+    start_adapter: StartAdapter, caplog: pytest.LogCaptureFixture
 ) -> None:
-    client = await adapter(b'{"r":{}}', 200)
-    transport = LocalTransport(LocalCodec(), client_factory=lambda address, creds: client)
+    adapter = await start_adapter()
+    transport = LocalTransport(
+        LocalCodec(), client_factory=lambda _address, creds: LocalUnitClient(adapter.address, creds)
+    )
     transport.add_unit(SERIAL, CREDS)
     await transport.async_fetch(SERIAL, frozenset({"adapter"}))
     assert "local fetch skipped serial=…ABCD node=adapter" in caplog.text
@@ -117,11 +99,11 @@ async def test_a_skipped_read_does_not_log_the_whole_serial(
 
 
 async def test_an_unmatched_unit_does_not_log_the_whole_serial(
-    adapter: Adapter, caplog: pytest.LogCaptureFixture
+    start_adapter: StartAdapter, caplog: pytest.LogCaptureFixture
 ) -> None:
     caplog.set_level(logging.DEBUG, LOGGER)
-    client = await adapter(b'{"_api_error":"device_authentication_error"}', 200)
-    assert await match_units([client.address], {SERIAL: CREDS}) == {}
+    adapter = await start_adapter([REJECTED])
+    assert await match_units([adapter.address], {SERIAL: CREDS}) == {}
     assert "unmatched serials=…ABCD" in caplog.text
     assert SERIAL not in caplog.text
 
