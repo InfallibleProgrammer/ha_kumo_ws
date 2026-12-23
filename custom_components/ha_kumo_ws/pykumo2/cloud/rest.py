@@ -60,7 +60,7 @@ class CloudRestClient:
 
     async def login(self, username: str, password: str) -> TokenInfo:
         body = {"username": username, "password": password, "appVersion": APP_VERSION}
-        response = await self._send("POST", "/v3/login", "login", body=body, log_body=False)
+        response = await self._send("POST", "/v3/login", "login", body=body)
         if response.status_code in _AUTH_REJECTED:
             raise AuthenticationError(f"login rejected: HTTP {response.status_code}")
         return TokenInfo.from_response(self._parse(response, "/v3/login", log=False), self._now)
@@ -72,7 +72,6 @@ class CloudRestClient:
             "refresh",
             body={"refresh": refresh_token},
             headers={"Authorization": f"Bearer {refresh_token}"},
-            log_body=False,
         )
         if response.status_code in _AUTH_REJECTED:
             raise AuthenticationError(f"refresh rejected: HTTP {response.status_code}")
@@ -134,6 +133,9 @@ class CloudRestClient:
                 "cloud rate-limit headroom reserved for commands",
                 retry_after=self._ledger.seconds_until_reset(),
             )
+        if body is not None:
+            # Logged here and not in _send, which also sends the login.
+            _LOGGER.debug("HTTP body %s", redact_ids(body))
         response: httpx.Response | None = None
         for attempt in range(2):
             token = await tokens.async_access_token()
@@ -154,14 +156,10 @@ class CloudRestClient:
         *,
         body: Mapping[str, Any] | None = None,
         headers: Mapping[str, str] | None = None,
-        log_body: bool = True,
     ) -> httpx.Response:
         self._ledger.record(category)
         shown = short_path(path)
-        if log_body and body is not None:
-            _LOGGER.debug("HTTP %s %s %s", method, shown, redact_ids(body))
-        else:
-            _LOGGER.debug("HTTP %s %s", method, shown)
+        _LOGGER.debug("HTTP %s %s", method, shown)
         try:
             response = await self._http().request(
                 method,
