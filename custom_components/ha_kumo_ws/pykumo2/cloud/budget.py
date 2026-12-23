@@ -113,8 +113,8 @@ class CloudCallLedger:
                 if match:
                     found[fld] = float(match.group(1))
                 continue
-            for key, number in _PARAM.findall(value):
-                key = key.lower()
+            for param, number in _PARAM.findall(value):
+                key = param.lower()
                 found.setdefault(_PARAM_ALIASES.get(key, key), float(number))
         if not found:
             return

@@ -210,11 +210,9 @@ async def test_server_errors_and_bad_payloads(response: httpx.Response, call: st
     rig = Rig()
     await rig.rest.get_sites()
     rig.kumo.override = lambda r: response
+    request = rig.rest.get_device("S1") if call == "get_device" else rig.rest.get_sites()
     with pytest.raises(CloudError):
-        if call == "get_device":
-            await rig.rest.get_device("S1")
-        else:
-            await rig.rest.get_sites()
+        await request
 
 
 async def test_network_errors_become_cloud_errors() -> None:

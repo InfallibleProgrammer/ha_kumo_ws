@@ -327,7 +327,8 @@ class KumoHub:
         )
 
     async def _async_apply_ip_overrides(self) -> None:
-        assert self.credentials is not None and self.local is not None
+        assert self.credentials is not None
+        assert self.local is not None
         overrides: Mapping[str, str] = self.options[CONF_IP_OVERRIDES] or {}
         for serial, address in overrides.items():
             if not address or self.credentials.get(serial) is None:
@@ -535,7 +536,8 @@ class KumoHub:
     def _on_credentials_changed(self, serials: set[str]) -> None:
         if self.stopping:
             return
-        assert self.credentials is not None and self.local is not None
+        assert self.credentials is not None
+        assert self.local is not None
         for serial in serials:
             unit = self.credentials.get(serial)
             if unit is not None and unit.has_secrets:

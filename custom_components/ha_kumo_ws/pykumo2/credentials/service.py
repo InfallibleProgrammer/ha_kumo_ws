@@ -139,7 +139,10 @@ class CredentialService:
             return False
         try:
             return await self._prober.probe(creds)
+        except KumoError:
+            return False
         except Exception:
+            _LOGGER.exception("Unexpected error checking the credentials of %s", creds.serial)
             return False
 
     async def async_merge(

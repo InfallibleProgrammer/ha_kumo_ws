@@ -41,7 +41,8 @@ def test_full_profile() -> None:
     assert caps.hvac_modes == set(HvacMode)
     assert caps.fan_speeds[-1] is FanSpeed.AUTO
     assert len(caps.fan_speeds) == 6
-    assert caps.has_swing and caps.has_vane
+    assert caps.has_swing
+    assert caps.has_vane
     assert caps.setpoints.heat == SetpointRange(10, 31)
     assert caps.number_of_fan_speeds == 5
     assert not caps.raw_low_label

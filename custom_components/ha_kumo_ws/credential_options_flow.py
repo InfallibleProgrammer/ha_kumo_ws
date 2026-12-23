@@ -167,8 +167,8 @@ class CredentialOptionsFlow(OptionsFlowWithReload):
             result: RefreshResult = task.result()
         except asyncio.CancelledError:
             result = RefreshResult(error="cancelled")
-        except Exception as err:
-            _LOGGER.error("Credential refresh failed: %s", type(err).__name__)
+        except Exception:
+            _LOGGER.exception("Unexpected error refreshing credentials")
             result = RefreshResult(error="unknown")
         missing = [f"{serial} ({reason})" for serial, reason in sorted(result.missing.items())]
         self._report = {

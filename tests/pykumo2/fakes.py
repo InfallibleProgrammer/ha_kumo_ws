@@ -168,4 +168,3 @@ class FakeScanner:
 
 async def no_sleep(_seconds: float) -> None:
     """Cooldown timer that fires on the next loop turn."""
-    return None

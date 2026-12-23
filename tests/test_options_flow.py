@@ -173,7 +173,8 @@ async def test_temperature_step(hass: HomeAssistant, load_entry: LoadEntry) -> N
     entry = await load_entry()
     await _next(hass, await _open(hass, entry, "climate"), target_temp_step="whole")
     state = hass.states.get("climate.office")
-    assert state is not None and state.attributes["target_temp_step"] == 1
+    assert state is not None
+    assert state.attributes["target_temp_step"] == 1
 
 
 # --- network ------------------------------------------------------------------------------
@@ -207,7 +208,8 @@ async def test_clear_a_pinned_address(hass: HomeAssistant, local: MockConfigEntr
     await _next(hass, result)
     assert local.options["ip_overrides"] == {}
     unit = (await async_load_service(hass, LOCAL)).get(OFFICE)
-    assert unit is not None and not unit.address_pinned
+    assert unit is not None
+    assert not unit.address_pinned
 
 
 async def test_rescan_saves_the_address_found(hass: HomeAssistant, local: MockConfigEntry) -> None:
@@ -222,7 +224,8 @@ async def test_rescan_saves_the_address_found(hass: HomeAssistant, local: MockCo
     await _next(hass, result)
     assert local.options["cidrs"] == ["192.0.2.0/24"]
     unit = (await async_load_service(hass, LOCAL)).get(OFFICE)
-    assert unit is not None and unit.address == "192.0.2.77"
+    assert unit is not None
+    assert unit.address == "192.0.2.77"
 
 
 async def test_failed_rescan_finds_nothing(hass: HomeAssistant, local: MockConfigEntry) -> None:
@@ -321,7 +324,8 @@ async def test_smart_control_defaults(hass: HomeAssistant, load_entry: LoadEntry
     assert result["description_placeholders"]["enabled"] == "-"
     await _next(hass, result, smart_fan=True, enabled=False)
     assert entry.options["fan_park_defaults"] == {"smart_fan": True, "enabled": False}
-    assert _has_dynamic_fan(hass, "office") and _has_dynamic_fan(hass, "bedroom")  # reloaded
+    assert _has_dynamic_fan(hass, "office")
+    assert _has_dynamic_fan(hass, "bedroom")
 
 
 async def test_tune_one_unit_then_return_to_defaults(
@@ -335,7 +339,8 @@ async def test_tune_one_unit_then_return_to_defaults(
     stored = entry.options["fan_park"][OFFICE]
     assert (stored["full_speed_at"], stored["restart_margin"]) == (2.0, 1.0)
     assert (stored["dwell"], stored["fan_hold"]) == (180, 120)
-    assert _has_dynamic_fan(hass, "office") and not _has_dynamic_fan(hass, "bedroom")
+    assert _has_dynamic_fan(hass, "office")
+    assert not _has_dynamic_fan(hass, "bedroom")
 
     result = await _open(hass, entry, "fan_park")
     assert result["description_placeholders"]["enabled"] == OFFICE_LABEL
@@ -414,7 +419,8 @@ async def test_import_connects_a_running_unit(
     """The hub picks imported credentials up itself; the entry isn't reloaded."""
     office = adapters[OFFICE]
     assert (await _import(hass, mixed, BEDROOM))["added"] == BEDROOM
-    assert set(adapters) == {OFFICE, BEDROOM} and adapters[OFFICE] is office
+    assert set(adapters) == {OFFICE, BEDROOM}
+    assert adapters[OFFICE] is office
 
     bedroom = adapters[BEDROOM]
     assert (await _import(hass, mixed, BEDROOM, NEW_PASSWORD))["updated"] == BEDROOM
@@ -448,7 +454,8 @@ async def test_import_tries_a_unit_that_refused_its_credentials_at_once(
         async_fire_time_changed(hass)
         await hass.async_block_till_done(wait_background_tasks=True)
     link = hass.states.get("sensor.office_link_state")
-    assert link is not None and link.state == "auth_stale"
+    assert link is not None
+    assert link.state == "auth_stale"
     requests = adapters[OFFICE].requests
     requests.clear()
     await _import(hass, mixed, OFFICE, NEW_PASSWORD)
@@ -461,7 +468,8 @@ async def test_import_adds_a_unit_that_is_not_in_the_account(
     await _import(hass, mixed, "SERIAL-ATTIC")
     assert "SERIAL-ATTIC" in adapters
     climate = hass.states.get("climate.attic")
-    assert climate is not None and climate.state == "heat"
+    assert climate is not None
+    assert climate.state == "heat"
     assert hass.states.get("sensor.attic_active_connection") is not None
 
 
@@ -480,15 +488,17 @@ async def test_cloud_refresh(
         "error": "-",
     }
     await _next(hass, result)
-    assert BEDROOM in adapters and mixed.options == {}
+    assert BEDROOM in adapters
+    assert mixed.options == {}
 
 
 async def test_cloud_refresh_reports_an_unexpected_error(
-    hass: HomeAssistant, mixed: MockConfigEntry
+    hass: HomeAssistant, mixed: MockConfigEntry, caplog: pytest.LogCaptureFixture
 ) -> None:
     with patch(f"{PACKAGE}.adapters.CloudInventory.async_list_units", side_effect=RuntimeError):
         result = await _open(hass, mixed, "credentials", "refresh_from_cloud")
     assert result["description_placeholders"]["error"] == "unknown"
+    assert "Unexpected error refreshing credentials" in caplog.text
 
 
 async def test_cloud_refresh_ends_when_the_entry_is_unloaded(

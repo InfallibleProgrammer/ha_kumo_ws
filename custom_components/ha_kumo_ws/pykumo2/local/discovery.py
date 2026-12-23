@@ -52,7 +52,7 @@ def _http_host(ip: str, port: int) -> str:
 def _is_auth_challenge(raw: bytes) -> bool:
     try:
         payload = json.loads(raw)
-    except (UnicodeDecodeError, json.JSONDecodeError):
+    except UnicodeDecodeError, json.JSONDecodeError:
         return False
     return isinstance(payload, dict) and payload.get("_api_error") == DEVICE_AUTHENTICATION_ERROR
 
@@ -60,7 +60,7 @@ def _is_auth_challenge(raw: bytes) -> bool:
 async def _port_open(ip: str, port: int, connect_timeout: float) -> bool:
     try:
         _reader, writer = await asyncio.wait_for(asyncio.open_connection(ip, port), connect_timeout)
-    except (TimeoutError, OSError):
+    except TimeoutError, OSError:
         return False
     writer.close()
     with contextlib.suppress(OSError):
@@ -96,7 +96,7 @@ async def fingerprint_scan(
                 try:
                     async with session.put(url, data=_STATUS_BODY, headers=_HEADERS) as resp:
                         raw = await resp.read()
-                except (TimeoutError, aiohttp.ClientError, OSError):
+                except TimeoutError, aiohttp.ClientError, OSError:
                     return None
                 return ip if _is_auth_challenge(raw) else None
 
@@ -114,7 +114,7 @@ async def signed_probe(
     client = LocalUnitClient(address, creds, timeouts=(timeout, timeout), retry_rejected=False)
     try:
         await client.request(_STATUS_BODY)
-    except (LocalError, ValueError):
+    except LocalError, ValueError:
         return False
     finally:
         await client.aclose()

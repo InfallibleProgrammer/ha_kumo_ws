@@ -259,7 +259,8 @@ class CloudSocketSession:
         _LOGGER.debug("Cloud socket closing")
         try:
             await client.shutdown()
-        except Exception as err:
+        # The client is dropped either way.
+        except Exception as err:  # noqa: BLE001
             _LOGGER.debug("Socket shutdown failed: %s", type(err).__name__)
 
     async def _token(self) -> str:
@@ -402,7 +403,8 @@ class CloudSocketSession:
         _LOGGER.debug("Socket emit %s %s", event, data)
         try:
             await client.emit(event, data)
-        except Exception as err:
+        # Its transports raise many error types, and the socket reconnects by itself.
+        except Exception as err:  # noqa: BLE001
             _LOGGER.debug("Socket emit %s failed: %s", event, type(err).__name__)
 
 

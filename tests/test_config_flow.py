@@ -386,7 +386,8 @@ async def test_dhcp_updates_a_known_unit(hass: HomeAssistant, kumo: FakeKumo) ->
     await async_save_units(hass, USER, [_unit(mac=MAC, address="192.0.2.10")])
     assert await _dhcp(hass, MAC) == "already_configured"
     unit = (await async_load_service(hass, USER)).get(OFFICE)
-    assert unit is not None and unit.address == "192.0.2.99"
+    assert unit is not None
+    assert unit.address == "192.0.2.99"
 
 
 async def test_dhcp_ignores_other_devices(hass: HomeAssistant, load_entry: LoadEntry) -> None:
@@ -423,13 +424,19 @@ async def test_dhcp_skips_entries_without_that_unit(
     assert await _dhcp(hass, MAC) == "not_kumo_device"
 
 
+@pytest.mark.parametrize(("error", "logged"), [(CloudError("down"), False), (RuntimeError(), True)])
 async def test_setup_continues_when_units_cannot_be_listed(
-    hass: HomeAssistant, kumo: FakeKumo
+    hass: HomeAssistant,
+    kumo: FakeKumo,
+    caplog: pytest.LogCaptureFixture,
+    error: Exception,
+    logged: bool,
 ) -> None:
     result = await _next(hass, await _start(hass, "cloud_ws"), **LOGIN)
-    with patch(f"{PACKAGE}.adapters.CloudInventory.async_list_units", side_effect=RuntimeError):
+    with patch(f"{PACKAGE}.adapters.CloudInventory.async_list_units", side_effect=error):
         result = await _next(hass, result, site_ids=[SITE])
     assert result["step_id"] == "smart_control"
+    assert ("Unexpected error listing the units" in caplog.text) is logged
 
 
 async def test_unexpected_fetch_error_can_be_retried(
@@ -449,7 +456,8 @@ async def test_password_is_kept_without_a_refresh_token(
     result = await entry.start_reauth_flow(hass)
     result = await _next(hass, result, password=PASSWORD)
     assert result["reason"] == "reauth_successful"
-    assert entry.data["password"] == PASSWORD and "refresh_token" not in entry.data
+    assert entry.data["password"] == PASSWORD
+    assert "refresh_token" not in entry.data
 
 
 async def test_long_list_of_skipped_units_is_shortened(
@@ -460,7 +468,8 @@ async def test_long_list_of_skipped_units_is_shortened(
     result = await _start(hass, "import_backup")
     result = await _next(hass, result, backup=json.dumps(backup))
     skipped = result["description_placeholders"]["skipped"]
-    assert skipped.count("BAD") == 10 and skipped.endswith("(+2)")
+    assert skipped.count("BAD") == 10
+    assert skipped.endswith("(+2)")
 
 
 async def test_setup_can_continue_with_the_units_that_were_fetched(

@@ -14,6 +14,7 @@ from .const import DOMAIN
 from .coordinator import KumoDeviceCoordinator
 from .pykumo2.domain.enums import LinkState
 from .pykumo2.domain.state import Cn105Telemetry, DeviceState, StatePatch
+from .pykumo2.errors import KumoError
 from .pykumo2.local.cn105 import InfoCode
 from .pykumo2.local.cn105.bus import REPLY_TIMEOUT_SECONDS
 from .pykumo2.local.cn105.telemetry import Cn105TelemetryReader, InfoBus
@@ -83,9 +84,7 @@ class _ExclusiveBus:
 
         try:
             return await coordinator.async_run_exclusive(job)
-        except asyncio.CancelledError:
-            raise
-        except Exception as err:
+        except KumoError as err:
             _LOGGER.debug(
                 "CN105 read for %s code=0x%02x failed: %s",
                 coordinator.serial,

@@ -63,7 +63,7 @@ class RebootAdapter:
 
 @dataclass(frozen=True, slots=True)
 class Batch:
-    commands: tuple["Command", ...]
+    commands: tuple[Command, ...]
 
 
 type Command = (

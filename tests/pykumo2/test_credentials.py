@@ -24,6 +24,7 @@ from custom_components.ha_kumo_ws.pykumo2.credentials.service import CredentialS
 from custom_components.ha_kumo_ws.pykumo2.errors import (
     AuthenticationError,
     CloudError,
+    LocalConnectionError,
     RateLimitedError,
 )
 
@@ -162,7 +163,8 @@ def test_invalid_json() -> None:
 def test_backup_unit_errors_name_only_the_serial(raw: object, error: str) -> None:
     result = codec.decode_data({"format": "ha_kumo_ws.credentials", "version": 1, "units": [raw]})
     assert result.errors == [error]
-    assert PW_A not in error and CRYPTO_A not in error
+    assert PW_A not in error
+    assert CRYPTO_A not in error
 
 
 def test_backup_round_trip_keeps_pin_and_verification() -> None:
@@ -173,8 +175,10 @@ def test_backup_round_trip_keeps_pin_and_verification() -> None:
     text = codec.encode_backup(units)
     assert text.index('"S1"') < text.index('"S2"')  # sorted
     back = {u.serial: u for u in codec.decode(text).units}
-    assert back["S2"].address_pinned and back["S2"].verified_at == 5.0
-    assert back["S1"].label == "Bedroom" and back["S1"].verified_at is None
+    assert back["S2"].address_pinned
+    assert back["S2"].verified_at == 5.0
+    assert back["S1"].label == "Bedroom"
+    assert back["S1"].verified_at is None
     assert back["S1"].password_b64.reveal() == PW_A
 
 
@@ -200,7 +204,7 @@ def test_storage_round_trip() -> None:
 
 
 def test_storage_rejects_other_versions_and_normalizes_source() -> None:
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="unsupported_version"):
         from_json_dict({"version": 2})
     raw = to_json_dict(StoredCredentials(units={"S1": _unit()}))
     raw["units"]["S1"]["source"] = "weird"
@@ -219,6 +223,8 @@ class Prober:
         self.calls += 1
         if creds.password_b64.reveal() == "boom":
             raise OSError("probe crashed")
+        if creds.password_b64.reveal() == "gone":
+            raise LocalConnectionError("no answer")
         return creds.password_b64.reveal() in self.working
 
 
@@ -269,7 +275,9 @@ async def test_unverified_new_pair_cannot_replace_a_verified_one() -> None:
     verified = await service.async_merge([_unit(pw=PW_B, crypto=CRYPTO_B)], verified=True)
     assert verified.updated == ["S1"]
     unit = service.get("S1")
-    assert unit is not None and unit.password_b64.reveal() == PW_B and unit.verified_at
+    assert unit is not None
+    assert unit.password_b64.reveal() == PW_B
+    assert unit.verified_at
 
 
 async def test_unverified_pair_replaces_an_unverified_one() -> None:
@@ -288,11 +296,24 @@ async def test_probing_decides_which_pair_to_keep() -> None:
     report = await service.async_merge([_unit(pw=PW_B, crypto=CRYPTO_B, label="New")])
     assert report.kept_old_pair == ["S1"]  # only the old pair signs: keep it
     unit = service.get("S1")
-    assert unit is not None and unit.password_b64.reveal() == PW_A and unit.label == "New"
+    assert unit is not None
+    assert unit.password_b64.reveal() == PW_A
+    assert unit.label == "New"
 
     _clock, _repo, service = await _service(base, prober=Prober(set()))
     report = await service.async_merge([_unit(pw="boom", crypto=CRYPTO_B)])
     assert report.rejected == {"S1": "unverified_candidate"}
+
+
+@pytest.mark.parametrize(("password", "logged"), [("gone", False), ("boom", True)])
+async def test_only_an_unexpected_probe_error_is_logged(
+    caplog: pytest.LogCaptureFixture, password: str, logged: bool
+) -> None:
+    base = _unit(address="192.0.2.5", verified_at=1.0)
+    _clock, _repo, service = await _service(base, prober=Prober(set()))
+    report = await service.async_merge([_unit(pw=password, crypto=CRYPTO_B)])
+    assert report.rejected == {"S1": "unverified_candidate"}
+    assert ("Unexpected error checking the credentials of S1" in caplog.text) is logged
 
 
 async def test_pinned_address_wins() -> None:
@@ -300,20 +321,23 @@ async def test_pinned_address_wins() -> None:
     await service.async_merge([_unit(address="192.0.2.9")])
     await service.async_set_address("S1", "192.0.2.10")
     unit = service.get("S1")
-    assert unit is not None and unit.address == "192.0.2.5"
+    assert unit is not None
+    assert unit.address == "192.0.2.5"
     await service.async_set_address("S1", "192.0.2.11", pinned=True)
     await service.async_clear_pin("S1")
     await service.async_set_address("S1", "")
     await service.async_set_address("S9", "192.0.2.12")
     unit = service.get("S1")
-    assert unit is not None and (unit.address, unit.address_pinned) == ("192.0.2.11", False)
+    assert unit is not None
+    assert (unit.address, unit.address_pinned) == ("192.0.2.11", False)
 
 
 async def test_verified_address_is_not_replaced_by_an_unverified_import() -> None:
     _clock, _repo, service = await _service(_unit(address="192.0.2.5", verified_at=1.0))
     await service.async_merge([_unit(address="192.0.2.9")])
     unit = service.get("S1")
-    assert unit is not None and unit.address == "192.0.2.5"
+    assert unit is not None
+    assert unit.address == "192.0.2.5"
 
 
 async def test_listener_errors_are_contained_and_listeners_removable() -> None:
@@ -404,7 +428,8 @@ async def test_refresh_merges_and_honours_cooldowns() -> None:
 
     # Within 30 min nothing is asked of the cloud; forcing bypasses that.
     again = await service.async_request_refresh(["S1"], reason="auth_stale")
-    assert again.skipped_cooldown == ["S1"] and len(provider.calls) == 1
+    assert again.skipped_cooldown == ["S1"]
+    assert len(provider.calls) == 1
     await service.async_request_refresh(["S1"], reason="user", force=True)
     assert len(provider.calls) == 2
 
@@ -415,7 +440,8 @@ async def test_refresh_merges_and_honours_cooldowns() -> None:
     assert provider.calls[-1] == ["S3"]
     clock.advance(1800)
     nothing = await service.async_request_refresh(["S1"], reason="auth_stale")
-    assert nothing.skipped_cooldown == ["S1"] and nothing.refreshed == []
+    assert nothing.skipped_cooldown == ["S1"]
+    assert nothing.refreshed == []
 
 
 @pytest.mark.parametrize(
@@ -483,7 +509,8 @@ async def test_cloud_fetch_stops_on_auth_and_rate_limits(error: Exception) -> No
 async def test_cloud_fetch_with_nothing_to_ask_for() -> None:
     provider = CloudCredentialProvider(Inventory(), Crypto(), Passwords(), FakeClock())
     result = await provider.fetch(["S9"])
-    assert result.units == [] and result.missing == {"S9": "not_in_account"}
+    assert result.units == []
+    assert result.missing == {"S9": "not_in_account"}
 
 
 def test_replace_keeps_secrets_wrapped() -> None:

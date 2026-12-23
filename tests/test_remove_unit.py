@@ -65,7 +65,8 @@ async def test_unit_that_left_the_account_can_be_deleted(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     hub = entry.runtime_data
-    assert BEDROOM in hub.services.steerers and BEDROOM in hub.services.controllers
+    assert BEDROOM in hub.services.steerers
+    assert BEDROOM in hub.services.controllers
     del kumo.units[BEDROOM]
     await hub.async_refresh_inventory()
     kumo.commands.clear()

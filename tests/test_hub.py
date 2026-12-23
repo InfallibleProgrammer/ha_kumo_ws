@@ -17,7 +17,11 @@ from custom_components.ha_kumo_ws.cn105_task import Cn105Poller
 from custom_components.ha_kumo_ws.const import DOMAIN
 from custom_components.ha_kumo_ws.coordinator import KumoDeviceCoordinator
 from custom_components.ha_kumo_ws.pykumo2.domain.enums import HvacMode, TempSource
-from custom_components.ha_kumo_ws.pykumo2.errors import AuthenticationError, LocalAuthError
+from custom_components.ha_kumo_ws.pykumo2.errors import (
+    AuthenticationError,
+    CredentialsMissingError,
+    LocalAuthError,
+)
 from custom_components.ha_kumo_ws.remote_steer import SetpointSteerer
 from custom_components.ha_kumo_ws.remote_temp import RemoteTempFeeder, SourceRecords
 from custom_components.ha_kumo_ws.smart_control import ParkRecords, SmartController
@@ -138,11 +142,31 @@ async def test_cn105_is_read_only_when_enabled(
     assert any("rawITPFrame" in body for body in adapters[OFFICE].requests) is enabled
 
 
+@pytest.mark.parametrize(
+    ("error", "logged"), [(CredentialsMissingError("gone"), False), (RuntimeError(), True)]
+)
+async def test_failed_cn105_read_leaves_the_unit_working(
+    hass: HomeAssistant,
+    setup: Setup,
+    caplog: pytest.LogCaptureFixture,
+    error: Exception,
+    logged: bool,
+) -> None:
+    with patch(f"{PACKAGE}.pykumo2.local.cn105.bus.AsyncCn105Bus.read_info", side_effect=error):
+        await setup(OFFICE, cn105_enabled=True)
+        await hass.async_block_till_done(wait_background_tasks=True)
+    office = hass.states.get("climate.office")
+    assert office is not None
+    assert office.state == "heat"
+    assert ("cn105 read failed" in caplog.text) is logged
+
+
 async def test_nothing_is_sent_without_options(
     hass: HomeAssistant, setup: Setup, adapters: dict[str, FakeAdapter], kumo: FakeKumo
 ) -> None:
     await setup(OFFICE)
-    assert adapters[OFFICE].sent == [] and kumo.commands == []
+    assert adapters[OFFICE].sent == []
+    assert kumo.commands == []
     assert _climate(hass, "bedroom")["current_temperature"] == 20
     assert "dynamic" not in _climate(hass, "bedroom")["fan_modes"]
 
@@ -365,7 +389,8 @@ async def test_local_units_start_with_a_rejected_login(
 ) -> None:
     entry = await setup(OFFICE, BEDROOM, password="wrong", connection_mode=mode)
     assert entry.state is ConfigEntryState.LOADED
-    assert not _asks_to_sign_in(hass) and _login_repair(hass)
+    assert not _asks_to_sign_in(hass)
+    assert _login_repair(hass)
     climates = hass.states.async_all("climate")
     assert [state.state for state in climates] == ["heat", "heat"]
     await hass.services.async_call(
@@ -381,7 +406,8 @@ async def test_local_units_start_with_a_rejected_login(
         flow["flow_id"], {"username": USER, "password": PASSWORD}
     )
     await hass.async_block_till_done()
-    assert entry.state is ConfigEntryState.LOADED and not _login_repair(hass)
+    assert entry.state is ConfigEntryState.LOADED
+    assert not _login_repair(hass)
 
 
 @pytest.mark.parametrize(
@@ -394,7 +420,8 @@ async def test_rejected_login_asks_to_sign_in_when_the_cloud_is_needed(
 ) -> None:
     entry = await setup(*local, password="wrong", connection_mode=mode)
     assert entry.state is ConfigEntryState.SETUP_ERROR
-    assert _asks_to_sign_in(hass) and not _login_repair(hass)
+    assert _asks_to_sign_in(hass)
+    assert not _login_repair(hass)
 
 
 async def test_rejected_login_asks_to_sign_in_for_a_unit_without_local_credentials(
