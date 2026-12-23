@@ -71,7 +71,7 @@ def _merge(base: dict[str, Any], extra: Mapping[str, Any]) -> dict[str, Any]:
 def _node_path(body: bytes) -> str:
     try:
         payload = json.loads(body)
-    except (UnicodeDecodeError, json.JSONDecodeError, TypeError):
+    except UnicodeDecodeError, json.JSONDecodeError, TypeError:
         return "-"
     node: object = payload.get("c") if isinstance(payload, dict) else None
     parts: list[str] = []
@@ -94,7 +94,7 @@ def _raise_for_payload(payload: dict[str, Any]) -> None:
     """Classify a decoded object. A normal reply has an ``r`` key."""
     try:
         blob = json.dumps(payload, separators=(",", ":"))
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         blob = ""
     if payload.get("_api_error") == DEVICE_AUTHENTICATION_ERROR:
         raise LocalAuthError(DEVICE_AUTHENTICATION_ERROR)
@@ -384,7 +384,8 @@ class LocalUnitClient:
             return
         try:
             await session.close()
-        except Exception as exc:
+        # The session is dropped either way.
+        except Exception as exc:  # noqa: BLE001
             self._log("-", exc, final=False)
 
     def _log(self, path: str, exc: BaseException, *, final: bool) -> None:

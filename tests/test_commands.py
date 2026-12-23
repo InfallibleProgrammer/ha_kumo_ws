@@ -101,7 +101,8 @@ async def unit(hass: HomeAssistant, adapters: dict[str, FakeAdapter]) -> AsyncIt
 async def test_commands_are_sent_one_at_a_time_in_call_order(unit: Unit) -> None:
     calls = [unit.fan("low"), unit.mode(HVACMode.COOL), unit.fan("quiet"), unit.temperature(24)]
     await unit.settle()
-    assert unit.sent == [] and unit.sending == 1
+    assert unit.sent == []
+    assert unit.sending == 1
     await unit.finish(2)
     assert [call.done() for call in calls] == [True, True, False, False]
     await unit.finish(2)
@@ -117,7 +118,8 @@ async def test_commands_are_sent_one_at_a_time_in_call_order(unit: Unit) -> None
 async def test_state_changes_before_the_unit_answers(hass: HomeAssistant, unit: Unit) -> None:
     unit.fan("quiet")
     state = hass.states.get(unit.entity_id)
-    assert state is not None and state.attributes["fan_mode"] == "quiet"
+    assert state is not None
+    assert state.attributes["fan_mode"] == "quiet"
     assert unit.sent == []
 
 
@@ -151,7 +153,8 @@ async def test_failure_reaches_every_merged_caller_and_only_them(unit: Unit) -> 
     await unit.finish(error=KumoError("no"))
     await unit.finish()
     assert [type(call.exception()) for call in merged] == [HomeAssistantError] * 2
-    assert after.done() and after.exception() is None
+    assert after.done()
+    assert after.exception() is None
     assert unit.sent == [{"fanSpeed": "low"}, {"fanSpeed": "quiet"}]
 
 
@@ -171,8 +174,10 @@ async def test_failure_says_what_went_wrong(
     call = unit.fan("low")
     await unit.finish(error=error)
     raised = call.exception()
-    assert isinstance(raised, HomeAssistantError) and raised.translation_key == key
-    assert "without a waiting caller" not in caplog.text and "Traceback" not in caplog.text
+    assert isinstance(raised, HomeAssistantError)
+    assert raised.translation_key == key
+    assert "without a waiting caller" not in caplog.text
+    assert "Traceback" not in caplog.text
 
 
 # --- cancelled callers, such as a script that is stopped or restarted ------------------------
@@ -311,7 +316,8 @@ async def test_command_that_cannot_be_sent_does_not_block_the_next(
     first, second = unit.start(coordinator.async_execute(bad)), unit.fan("low")
     await unit.finish()
     assert type(first.exception()) is error
-    assert second.done() and unit.sent == [{"fanSpeed": "low"}]
+    assert second.done()
+    assert unit.sent == [{"fanSpeed": "low"}]
     assert ("Traceback" in caplog.text) is (bad is _broken)
 
 
@@ -329,7 +335,8 @@ async def test_nothing_is_sent_during_an_exclusive_job(
     unit.start(coordinator.async_run_exclusive(job))
     unit.fan("quiet")
     await unit.finish(2)
-    assert seen == [1] and len(unit.sent) == 1
+    assert seen == [1]
+    assert len(unit.sent) == 1
     done.set()
     await unit.settle()
     assert len(unit.sent) == 2

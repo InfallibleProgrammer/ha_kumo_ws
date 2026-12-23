@@ -379,8 +379,11 @@ class KumoConfigFlow(ConfigFlow, domain=DOMAIN):
         rest, tokens = _cloud_client(self, self._login, clock, CloudCallLedger(clock))
         try:
             infos = await CloudInventory(rest, self._site_ids).async_list_units()
-        except Exception as err:
+        except KumoError as err:
             _LOGGER.debug("Cloud unit listing failed: %s", type(err).__name__)
+            return {}
+        except Exception:
+            _LOGGER.exception("Unexpected error listing the units")
             return {}
         finally:
             await rest.async_close()

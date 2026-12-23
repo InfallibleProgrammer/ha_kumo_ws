@@ -26,7 +26,7 @@ def jwt_claims(token: str) -> dict[str, Any]:
     try:
         payload = token.split(".")[1]
         data = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
-    except (IndexError, ValueError, binascii.Error):
+    except IndexError, ValueError, binascii.Error:
         return {}
     return data if isinstance(data, dict) else {}
 

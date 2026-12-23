@@ -35,7 +35,7 @@ CMD = SetPower(True)
 def test_policy_rejects_missing_transport(
     mode: ConnectionMode, has_local: bool, has_cloud: bool
 ) -> None:
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="needs a"):
         RoutingPolicy(mode, has_local=has_local, has_cloud=has_cloud)
 
 
@@ -61,7 +61,8 @@ def test_cloud_ws_setup_is_always_cloud_only() -> None:
 def test_local_setup_keeps_the_mode() -> None:
     policy = RoutingPolicy.for_setup(SetupMethod.CLOUD_FETCH, AUTO, has_cloud=True)
     assert policy.mode is AUTO
-    assert policy.has_local and policy.has_cloud
+    assert policy.has_local
+    assert policy.has_cloud
 
 
 @pytest.mark.parametrize(
@@ -121,7 +122,7 @@ def _health(clock: FakeClock, **kwargs: Any) -> HealthTracker:
 
 
 def test_health_rejects_bad_thresholds() -> None:
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="degrade_after <= open_after"):
         HealthTracker(FakeClock(), degrade_after=3, open_after=2)
 
 

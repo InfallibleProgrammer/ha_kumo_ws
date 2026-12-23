@@ -544,7 +544,9 @@ class SetpointSteerer(UnitController):
         if reason is not None:
             self._sample_at = None
             return
-        assert remote is not None and state.room_temp is not None and side is not None
+        assert remote is not None
+        assert state.room_temp is not None
+        assert side is not None
         if self._sample_at is None:
             self._sample_at = now
             return

@@ -163,7 +163,7 @@ class AsyncCn105Bus:
             return None
         try:
             node = response["r"]["indoorUnit"]["settings"]["rawITPFrame"]
-        except (KeyError, TypeError):
+        except KeyError, TypeError:
             return None
         hexstr = node.get("frame") if isinstance(node, dict) else None
         if not isinstance(hexstr, str) or not hexstr:

@@ -54,13 +54,13 @@ class FakeServer:
         self.clients: list[FakeClient] = []
         self.fail: Exception | None = None
 
-    def factory(self, **_options: Any) -> "FakeClient":
+    def factory(self, **_options: Any) -> FakeClient:
         client = FakeClient(self)
         self.clients.append(client)
         return client
 
     @property
-    def client(self) -> "FakeClient":
+    def client(self) -> FakeClient:
         return self.clients[-1]
 
 
@@ -252,7 +252,8 @@ async def test_transport_disconnect_leaves_reconnecting_to_socketio() -> None:
     assert rig.socket.reconnecting
     assert len(rig.server.clients) == 1
     await rig.server.client.fire("connect")
-    assert rig.socket.connected and not rig.socket.reconnecting
+    assert rig.socket.connected
+    assert not rig.socket.reconnecting
 
 
 async def test_auth_connect_error_renews_the_token() -> None:

@@ -58,7 +58,8 @@ class UnitInventory:
 
     async def async_fetch(self) -> Units:
         """The units in the account, with their current state. Names and models are stored."""
-        assert self._rest is not None and self._codec is not None
+        assert self._rest is not None
+        assert self._codec is not None
         result: Units = {}
         records: list[ZoneRecord] = await CloudInventory(self._rest, self._site_ids).async_zones()
         self.listed = frozenset(record.serial for record in records if record.serial)

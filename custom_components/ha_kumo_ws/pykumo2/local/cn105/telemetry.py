@@ -76,7 +76,8 @@ class Cn105TelemetryReader:
         """Read each code. Failed codes leave their own fields None."""
         try:
             return await self._read(mode, self._codes if codes is None else tuple(codes))
-        except Exception as exc:
+        # Extra readings must never stop the unit from updating.
+        except Exception as exc:  # noqa: BLE001
             _LOGGER.warning("cn105 read failed error=%s", type(exc).__name__)
             return Cn105Telemetry()
 
@@ -92,7 +93,8 @@ class Cn105TelemetryReader:
                 fields[key] = None
             try:
                 reply = await self._bus.read_info(int(info))
-            except Exception as exc:
+            # One failed code must not lose the others.
+            except Exception as exc:  # noqa: BLE001
                 _LOGGER.warning("cn105 read failed code=%s error=%s", int(info), type(exc).__name__)
                 continue
             if reply is None:

@@ -78,7 +78,7 @@ class CloudCredentialProvider:
                 continue
             try:
                 crypto = await self._crypto.async_crypto_serial(serial)
-            except (AuthenticationError, RateLimitedError):
+            except AuthenticationError, RateLimitedError:
                 raise
             except CloudError:
                 result.missing[serial] = "crypto_error"

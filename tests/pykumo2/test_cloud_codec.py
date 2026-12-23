@@ -193,7 +193,8 @@ def test_decode_adapter_returns_overlay_and_drops_secrets() -> None:
 
 def test_decode_profile() -> None:
     caps = CODEC.decode_profile([{"hasModeHeat": True}])
-    assert caps is not None and HvacMode.HEAT in caps.hvac_modes
+    assert caps is not None
+    assert HvacMode.HEAT in caps.hvac_modes
     assert CODEC.decode_profile([]) is None
     assert CODEC.decode_profile({}) is None
 

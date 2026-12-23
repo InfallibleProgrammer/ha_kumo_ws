@@ -112,8 +112,10 @@ async def test_local_sensor_is_unavailable_over_the_cloud(
     await setup()
     office = hass.states.get("sensor.office_active_thermistor")
     bedroom = hass.states.get("sensor.bedroom_active_thermistor")
-    assert office is not None and office.state == "unknown"
-    assert bedroom is not None and bedroom.state == "unavailable"
+    assert office is not None
+    assert office.state == "unknown"
+    assert bedroom is not None
+    assert bedroom.state == "unavailable"
 
 
 async def test_paired_wireless_sensor_appears_and_goes(
@@ -129,13 +131,16 @@ async def test_paired_wireless_sensor_appears_and_goes(
     await _poll(hass, freezer)
     temperature = hass.states.get("sensor.office_sensor_1_temperature")
     battery = hass.states.get("sensor.office_sensor_1_battery")
-    assert temperature is not None and temperature.state == "19.5"
-    assert battery is not None and battery.state == "80"
+    assert temperature is not None
+    assert temperature.state == "19.5"
+    assert battery is not None
+    assert battery.state == "80"
 
     adapters[OFFICE].sensors = {}
     await _poll(hass, freezer)
     gone = hass.states.get("sensor.office_sensor_1_temperature")
-    assert gone is not None and gone.state == "unavailable"
+    assert gone is not None
+    assert gone.state == "unavailable"
     assert "unique ID" not in caplog.text  # every sensor was added once
 
 
@@ -149,4 +154,5 @@ async def test_adapter_is_followed_to_a_new_address(
         DOMAIN, context={"source": SOURCE_DHCP}, data=sighting
     )
     assert result["reason"] == "already_configured"
-    assert adapters[OFFICE] is office and office.address == "192.0.2.77"
+    assert adapters[OFFICE] is office
+    assert office.address == "192.0.2.77"

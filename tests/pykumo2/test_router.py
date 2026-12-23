@@ -102,7 +102,7 @@ class Rig:
 
 def test_link_requires_the_transports_its_policy_uses() -> None:
     clock = FakeClock()
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="no local transport given"):
         DeviceLink(
             "S1",
             policy=RoutingPolicy(ConnectionMode.AUTO, has_local=True, has_cloud=True),
