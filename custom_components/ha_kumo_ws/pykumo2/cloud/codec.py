@@ -51,6 +51,13 @@ _DISPLAY = {
     "standby": "standby",
     "hotAdjust": "hot_adjust",
 }
+# displayConfigFast (device_update payloadType "fast") carries the same flags, except
+# filter: its filter value disagrees with the full payload, so it is never read from it.
+_DISPLAY_FAST = {
+    "defrost": "defrost",
+    "standby": "standby",
+    "hotAdjust": "hot_adjust",
+}
 # Adapter settings that mask the profile; cloud names for the local adapter keys.
 _OVERLAY_KEYS = (
     "autoModeDisable",
@@ -141,6 +148,12 @@ class CloudCodec:
             "connected": as_bool(payload.get("connected")),
         }
         values.update({k: v for k, v in parsed.items() if v is not None})
+        fast = payload.get("displayConfigFast")
+        if isinstance(fast, Mapping):
+            for key, field in _DISPLAY_FAST.items():
+                flag = as_bool(fast.get(key))
+                if flag is not None:
+                    values[field] = flag
         display = payload.get("displayConfig")
         if isinstance(display, Mapping):
             for key, field in _DISPLAY.items():
