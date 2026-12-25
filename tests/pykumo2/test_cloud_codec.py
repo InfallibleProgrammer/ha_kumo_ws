@@ -126,18 +126,18 @@ def test_decode_device_full_payload() -> None:
     }
 
 
-def test_decode_device_fast_display_updates_only_shared_flags() -> None:
+def test_decode_device_fast_display_updates_only_hot_adjust() -> None:
     values = CODEC.decode_device(
         {
             "displayConfigFast": {
                 "filter": True,
                 "defrost": True,
                 "hotAdjust": True,
-                "standby": False,
+                "standby": True,
             }
         }
     )
-    assert values == {"defrost": True, "hot_adjust": True, "standby": False}
+    assert values == {"hot_adjust": True}
 
 
 def test_decode_device_power_off_overrides_mode() -> None:

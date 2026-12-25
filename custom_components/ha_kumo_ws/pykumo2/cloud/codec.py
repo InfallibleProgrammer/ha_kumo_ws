@@ -51,11 +51,10 @@ _DISPLAY = {
     "standby": "standby",
     "hotAdjust": "hot_adjust",
 }
-# displayConfigFast (device_update payloadType "fast") carries the same flags, except
-# filter: its filter value disagrees with the full payload, so it is never read from it.
+# displayConfigFast (device_update payloadType "fast") is read for hotAdjust only. Its
+# filter value disagrees with the full payload, and defrost and standby are not yet
+# confirmed in fast updates, so those are read from displayConfig only.
 _DISPLAY_FAST = {
-    "defrost": "defrost",
-    "standby": "standby",
     "hotAdjust": "hot_adjust",
 }
 # Adapter settings that mask the profile; cloud names for the local adapter keys.
