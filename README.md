@@ -7,7 +7,7 @@ Control Mitsubishi Electric heat pumps and mini-splits from Home Assistant throu
 [![Validate](https://github.com/InfallibleProgrammer/ha_kumo_ws/actions/workflows/validate.yml/badge.svg)](https://github.com/InfallibleProgrammer/ha_kumo_ws/actions/workflows/validate.yml)
 [![Latest release](https://img.shields.io/github/v/release/InfallibleProgrammer/ha_kumo_ws)](https://github.com/InfallibleProgrammer/ha_kumo_ws/releases)
 
-> **This is a fork of [EnumC/ha_kumo_ws](https://github.com/EnumC/ha_kumo_ws).** Thank you to [EnumC](https://github.com/EnumC) for building this integration. Everything here starts from that work. The fork exists so fixes can ship while they wait for review upstream; most of them are also open as pull requests there. See [What's different in this fork](#whats-different-in-this-fork).
+> **Forked from [EnumC/ha_kumo_ws](https://github.com/EnumC/ha_kumo_ws)** and now developed as its own project. Thank you to [EnumC](https://github.com/EnumC) for building the original integration. See [Coming from EnumC's version](#coming-from-enumcs-version).
 
 ## Contents
 
@@ -25,7 +25,7 @@ Control Mitsubishi Electric heat pumps and mini-splits from Home Assistant throu
 - [Known limitations](#known-limitations)
 - [Troubleshooting](#troubleshooting)
 - [Removal](#removal)
-- [What's different in this fork](#whats-different-in-this-fork)
+- [Coming from EnumC's version](#coming-from-enumcs-version)
 - [Security](#security)
 - [Development](#development)
 - [Credits](#credits)
@@ -44,9 +44,9 @@ Click the **Open in Marketplace** button above, or add the repository by hand:
 
 1. In Home Assistant, open **Marketplace** (formerly HACS).
 2. Add `https://github.com/InfallibleProgrammer/ha_kumo_ws` as a custom repository with type **Integration**.
-3. Open **Mitsubishi Comfort (WS) / Kumo Cloud v3 (fork)**, install it, and restart Home Assistant.
+3. Open **Mitsubishi Comfort (cloud + local)**, install it, and restart Home Assistant.
 
-Searching the store for "Mitsubishi Comfort" finds the upstream EnumC entry, not this fork. If you have that one installed, remove it from Marketplace first. Both use the `ha_kumo_ws` domain, so your setup, entities and options carry over.
+Searching the store for "Mitsubishi Comfort" finds EnumC's version, not this one. If you have that one installed, see [Coming from EnumC's version](#coming-from-enumcs-version).
 
 ### Manual
 
@@ -170,7 +170,7 @@ The Kumo Cloud can't accept a remote temperature, so a unit reached only through
 | Off | Off |
 | Held off by automatic off | Idle |
 | Defrost (status, or CN105 0x09 sub mode) | Defrosting |
-| Hot adjust (status), or CN105 0x09 preheat / warmup | Preheating |
+| Hot adjust (status), or CN105 0x09 preheat | Preheating |
 | Fan mode | Fan |
 | Standby (status), CN105 0x09 standby, or CN105 0x06 compressor stopped | Idle |
 | Dry | Drying |
@@ -202,7 +202,7 @@ The Compressor sensor needs CN105 code 0x06. The 0x03 runtime counter is still e
 - **A unit you removed is still listed.** Once it's gone from your Mitsubishi Comfort account, reload the integration (or wait for the daily refresh), then open the unit's device page and choose **Delete** from the ⋮ menu. Units still in the account can't be deleted, and neither can units that still answer on your network. Entries that only use local credentials have no account to check against, so their units can't be deleted this way.
 - **Debug logs.** On the integration's page, choose **Enable debug logging**, reproduce the problem, then **Disable debug logging** to download the log. For local units, the log includes each request to the adapter and its reply, with names, addresses and unknown text hidden. Serial numbers are shortened to their last 4 characters, and passwords and tokens are left out. Home Assistant's own messages aren't changed, so still look through a log before posting it.
 - **Diagnostics.** Download diagnostics from the integration's ⋮ menu; sensitive values are redacted.
-- **Report problems** with this fork's changes in [this repository's issues](https://github.com/InfallibleProgrammer/ha_kumo_ws/issues), and anything else [upstream](https://github.com/EnumC/ha_kumo_ws/issues).
+- **Report problems** in [this repository's issues](https://github.com/InfallibleProgrammer/ha_kumo_ws/issues).
 
 ## Removal
 
@@ -212,16 +212,21 @@ The Compressor sensor needs CN105 code 0x06. The 0x03 runtime counter is still e
 
 Nothing is changed in your Mitsubishi Comfort account or on the units.
 
-## What's different in this fork
+## Coming from EnumC's version
 
-- **Requires Home Assistant 2026.11 or later.** Climate entities use the native temperature properties ahead of their removal in 2027.11 ([EnumC/ha_kumo_ws#14](https://github.com/EnumC/ha_kumo_ws/pull/14)).
-- Fahrenheit setpoints match the Mitsubishi Comfort app ([EnumC/ha_kumo_ws#16](https://github.com/EnumC/ha_kumo_ws/pull/16), fixes [#8](https://github.com/EnumC/ha_kumo_ws/issues/8)).
-- Device registry lookups are scoped to the config entry ([EnumC/ha_kumo_ws#15](https://github.com/EnumC/ha_kumo_ws/pull/15)).
-- **Your password isn't stored.** Only Kumo's self-renewing refresh token is kept; existing setups switch over automatically.
+This project was forked from [EnumC/ha_kumo_ws](https://github.com/EnumC/ha_kumo_ws) and is now developed on its own. To switch, remove the other version from Marketplace, but keep the integration itself under Devices & services. Then [install this one](#installation) and restart. Both use the `ha_kumo_ws` domain, so your setup, entities and options carry over.
+
+Compared with EnumC's version 2.4.1:
+
+- **Your password isn't stored.** Only Kumo's self-renewing refresh token is kept. Existing setups switch over automatically. If you go back, you'll be asked to sign in again.
+- **Local units start even if Kumo rejects the login**, as long as every unit has local credentials.
+- **Fahrenheit setpoints** use the Mitsubishi Comfort app's own conversion table.
+- **A unit no longer jumps back to its old state** about 10 seconds after a command when the cloud reports late.
+- **Setpoint steering** starts from the current target when it is turned on again.
+- **Units removed from your account** can be deleted in Home Assistant.
 - New **Indoor unit communication** problem sensor (cloud setups). The "Error code" sensor is renamed **Two-figure code**; its entity ID is unchanged.
-- Config and options flows are built with probatio, and the integration is typed for Home Assistant's `httpx2` client.
-- `python-socketio` 5.16.2 or later, which avoids known denial-of-service advisories in older socketio and engineio releases.
-- CI runs ruff, mypy on the whole integration and pytest with coverage, plus a weekly check against the newest Home Assistant release and beta. Dependabot, CodeQL and OpenSSF Scorecard run with pinned actions ([EnumC/ha_kumo_ws#11](https://github.com/EnumC/ha_kumo_ws/pull/11), [#12](https://github.com/EnumC/ha_kumo_ws/pull/12)).
+- **Debug logs** show the traffic with local adapters, with private values hidden and serial numbers shortened to their last 4 characters.
+- Automated tests, type checks and security scans run on every change, plus a weekly check against the newest Home Assistant release and beta.
 
 Release notes for each version are on the [releases page](https://github.com/InfallibleProgrammer/ha_kumo_ws/releases).
 
@@ -240,12 +245,20 @@ uv run mypy custom_components/ha_kumo_ws
 uv run pytest
 ```
 
+No unit to test on? `tests/simulator.py` simulates real models, so far the PMFY-P06NBMU-ER5 (a one-way ceiling cassette): it takes the integration's commands and sends back the status messages Kumo would. `tests/test_simulator.py` shows how to use it. Each model is based on messages recorded from that unit, in `tests/recordings/<model number>/`. So far they cover heat, fan and off, so recordings of other units and modes are welcome. To make one, turn on debug logging, use the unit, and run:
+
+```bash
+uv run python scripts/log_to_recording.py home-assistant.log out/
+```
+
+It puts each unit in a folder named after its model number and leaves out serial numbers, IDs and dates. Still read the files before sharing them.
+
 Pull requests use the [template](.github/pull_request_template.md), a type prefix in the title (`feat:`, `fix:`, `docs:`, `ci:`, `chore:`, `refactor:`) and squash merges.
 
 ## Credits
 
-- [EnumC/ha_kumo_ws](https://github.com/EnumC/ha_kumo_ws): the WebSocket integration this fork is built on.
-- [dlarrick/hass-kumo](https://github.com/dlarrick/hass-kumo), [jjustinwilson/comfort_HA](https://github.com/jjustinwilson/comfort_HA) and [ventz/kumo-cloud-v3-api-comfort-client](https://github.com/ventz/kumo-cloud-v3-api-comfort-client), whose work the upstream integration started from.
+- [EnumC/ha_kumo_ws](https://github.com/EnumC/ha_kumo_ws): the WebSocket integration this project was forked from.
+- [dlarrick/hass-kumo](https://github.com/dlarrick/hass-kumo), [jjustinwilson/comfort_HA](https://github.com/jjustinwilson/comfort_HA) and [ventz/kumo-cloud-v3-api-comfort-client](https://github.com/ventz/kumo-cloud-v3-api-comfort-client), whose work EnumC's integration started from.
 - The Fahrenheit conversion table comes from [ha-comfort](custom_components/ha_kumo_ws/pykumo2/NOTICE.md) (MIT).
 
 Licensed under the [MIT License](LICENSE).

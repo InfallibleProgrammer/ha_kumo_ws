@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-This fork supports only its latest release. Fixes go into a new release rather than older ones.
+Only the latest release is supported. Fixes go into a new release rather than older ones.
 
 ## Reporting a vulnerability
 
@@ -16,7 +16,7 @@ Please leave out real credentials, tokens, unit serial numbers and IP addresses.
 
 You should get a reply within a week. Once the problem is confirmed, a fix is released and credited to you, unless you'd rather not be named.
 
-If the problem is in code that this fork shares unchanged with [EnumC/ha_kumo_ws](https://github.com/EnumC/ha_kumo_ws), please also report it to that project privately.
+This project was forked from [EnumC/ha_kumo_ws](https://github.com/EnumC/ha_kumo_ws). If the problem also affects that project, please report it there privately as well.
 
 ## Scope
 

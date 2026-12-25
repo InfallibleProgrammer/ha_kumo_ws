@@ -23,7 +23,7 @@ def unit_action(state: DeviceState, telemetry: Cn105Telemetry | None) -> HVACAct
     sub_mode = None if telemetry is None else telemetry.sub_mode
     if state.defrost or sub_mode == "DEFROST":
         return HVACAction.DEFROSTING
-    if state.hot_adjust or sub_mode in ("PREHEAT", "WARMUP"):
+    if state.hot_adjust or sub_mode == "PREHEAT":
         return HVACAction.PREHEATING
     if state.mode is HvacMode.VENT:
         return HVACAction.FAN
