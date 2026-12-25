@@ -1,0 +1,159 @@
+"""The simulated unit against the recordings, and the integration against both."""
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+from freezegun.api import FrozenDateTimeFactory
+from homeassistant.core import HomeAssistant
+
+from scripts.log_to_recording import KEEP, main
+
+from .conftest import LoadEntry, pass_time
+from .kumo import OFFICE, FakeKumo
+from .simulator import PREHEAT_S, RECORDINGS, SimulatedUnit, recording
+
+NAMES = sorted(path.stem for path in RECORDINGS.glob("*.jsonl"))
+CLIMATE = "climate.office"
+
+
+def _preheating(messages: list[dict[str, Any]]) -> list[tuple[float, bool]]:
+    """When preheating started and ended."""
+    changes = []
+    last = False
+    for message in messages:
+        display = message.get("displayConfig") or message["displayConfigFast"]
+        if display["hotAdjust"] is not last:
+            last = display["hotAdjust"]
+            changes.append((message["t"], last))
+    return changes
+
+
+def _action(hass: HomeAssistant) -> Any:
+    state = hass.states.get(CLIMATE)
+    assert state is not None
+    return state.attributes["hvac_action"]
+
+
+# --- the model matches the recordings ----------------------------------------------------
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_messages_have_the_recorded_fields(name: str) -> None:
+    unit = SimulatedUnit()
+    for message in recording(name):
+        assert set(message) <= {"t", *KEEP}
+        simulated = unit.message(message["payloadType"])
+        assert set(simulated) == set(message) - {"t"}
+        for display in ("displayConfig", "displayConfigFast"):
+            assert set(simulated.get(display, ())) == set(message.get(display, ()))
+
+
+def test_heat_start_follows_the_recording() -> None:
+    recorded = recording("heat_start")
+    unit = SimulatedUnit(app_open=True, power=1, operationMode="heat", spHeat=18, roomTemp=20)
+    unit.advance(72)
+    unit.command({"spHeat": 21})
+    simulated = unit.advance(600)
+    # The setpoint shows at once, with the old one in realValues until the unit has it.
+    assert simulated[0]["payloadType"] == "fast"
+    assert (simulated[0]["spHeat"], simulated[0]["realValues"]) == (21, {"spHeat": 18})
+    pairs = list(zip(_preheating(simulated), _preheating(recorded), strict=True))
+    assert [ours[1] for ours, _ in pairs] == [True, False]
+    for (ours, _), (theirs, _) in pairs:
+        assert ours == pytest.approx(theirs, abs=15)
+
+
+def test_preheating_outlasts_a_lower_setpoint_but_not_turning_off() -> None:
+    assert [on for _, on in _preheating(recording("setpoint_changes"))] == [True, False]
+    unit = SimulatedUnit(power=1, operationMode="heat", spHeat=21.5, roomTemp=21)
+    unit.advance(60)
+    unit.command({"spHeat": 18.5})
+    unit.advance(60)
+    assert unit.preheating
+    unit.command({"power": 0, "operationMode": "off"})
+    unit.advance(60)
+    assert not unit.preheating
+
+
+def test_fast_messages_need_the_app() -> None:
+    assert {message["payloadType"] for message in recording("idle")} == {"full"}
+    unit = SimulatedUnit()
+    unit.command({"fanSpeed": "low"})
+    assert {message["payloadType"] for message in unit.advance(600)} == {"full"}
+
+
+def test_cooling_lowers_the_room_temperature() -> None:
+    unit = SimulatedUnit(power=1, operationMode="cool", spCool=22, roomTemp=23)
+    unit.advance(1000)
+    assert unit.room["roomTemp"] == 22
+
+
+# --- the integration --------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("name", NAMES)
+async def test_replaying_a_recording(
+    hass: HomeAssistant, kumo: FakeKumo, load_entry: LoadEntry, name: str
+) -> None:
+    await load_entry()
+    for message in recording(name):
+        kumo.push(OFFICE, **message)
+        await hass.async_block_till_done()
+        state = hass.states.get(CLIMATE)
+        assert state is not None
+        assert state.state == {"vent": "fan_only"}.get(
+            message["operationMode"], message["operationMode"]
+        )
+        if message["payloadType"] == "full":
+            preheating = message["displayConfig"]["hotAdjust"]
+            assert (_action(hass) == "preheating") is preheating
+
+
+async def test_heating_a_room_from_home_assistant(
+    hass: HomeAssistant, kumo: FakeKumo, load_entry: LoadEntry, freezer: FrozenDateTimeFactory
+) -> None:
+    unit = kumo.simulated[OFFICE] = SimulatedUnit(roomTemp=20, spHeat=21)
+
+    async def run(seconds: int) -> None:
+        for _ in range(seconds // 10):
+            for message in unit.advance(10):
+                kumo.push(OFFICE, **message)
+            await pass_time(hass, freezer, 10)
+
+    await load_entry()
+    assert _action(hass) == "off"
+    await hass.services.async_call(
+        "climate", "set_hvac_mode", {"entity_id": CLIMATE, "hvac_mode": "heat"}, blocking=True
+    )
+    await run(60)
+    assert unit.actual["operationMode"] == "heat"
+    assert _action(hass) == "preheating"
+    await run(PREHEAT_S)
+    assert _action(hass) == "heating"
+    await run(600)
+    state = hass.states.get(CLIMATE)
+    assert state is not None
+    assert (state.state, state.attributes["current_temperature"]) == ("heat", 21)
+
+
+# --- making a recording -------------------------------------------------------------------
+
+
+def test_recordings_from_a_log_hold_nothing_private(tmp_path: Path) -> None:
+    def line(time: str, **extra: Any) -> str:
+        payload = {"deviceSerial": "SECRET1", "id": "SECRET2", "date": "SECRET3", **extra}
+        return f"2026-01-02 {time} DEBUG (MainThread) [x] Socket device_update: {payload}\n"
+
+    log = tmp_path / "home-assistant.log"
+    log.write_text(
+        line("10:00:00.000", power=1, timeZone="SECRET4")
+        + "2026-01-02 10:00:01.000 INFO something else SECRET5\n"
+        + line("10:00:12.340", power=0)
+        + line("10:30:00.000", power=1)
+    )
+    main(str(log), str(tmp_path / "out"))
+    files = sorted((tmp_path / "out").iterdir())
+    read = [[json.loads(row) for row in file.read_text().splitlines()] for file in files]
+    assert read == [[{"t": 0, "power": 1}, {"t": 12.3, "power": 0}], [{"t": 0, "power": 1}]]

@@ -12,6 +12,8 @@ import httpx
 from custom_components.ha_kumo_ws.pykumo2.credentials.models import Secret, UnitCredentials
 from custom_components.ha_kumo_ws.pykumo2.local.cn105.frames import build_cn105_frame
 
+from .simulator import SimulatedUnit
+
 USER, PASSWORD = "user@example.com", "pw"
 SITE = "site-1234"
 OFFICE, BEDROOM = "SERIAL-OFFICE", "SERIAL-BEDROOM"
@@ -41,6 +43,7 @@ class FakeKumo:
             "spCool": 25,
             "fanSpeed": "auto",
         }
+        self.simulated: dict[str, SimulatedUnit] = {}  # these answer instead of `adapter`
         self.issued: list[str] = []  # refresh tokens, oldest first
         self.commands: list[dict[str, Any]] = []
         self.relayed: list[dict[str, Any]] = []  # commands passed on to the adapter
@@ -70,12 +73,15 @@ class FakeKumo:
             return httpx.Response(200, json=[{"id": SITE, "name": "Home"}])
         if path == f"/v3/sites/{SITE}/zones":
             zones = [
-                {"name": name, "adapter": {"deviceSerial": serial, **self.adapter}}
+                {"name": name, "adapter": {"deviceSerial": serial, **self._status(serial)}}
                 for serial, name in self.units.items()
             ]
             return httpx.Response(200, json=zones)
         if path == "/v3/devices/send-command":
-            self.commands.append(json.loads(request.content))
+            body = json.loads(request.content)
+            self.commands.append(body)
+            if self.command_status == 200 and body["deviceSerial"] in self.simulated:
+                self.simulated[body["deviceSerial"]].command(body["commands"])
             return httpx.Response(self.command_status, json={})
         if path.endswith("/relay-command"):
             self.relayed.append(json.loads(request.content))
@@ -86,6 +92,10 @@ class FakeKumo:
             return httpx.Response(200, json={"cryptoSerial": crypto} if crypto else {})
         model = self.models.get(path.removeprefix("/v3/devices/"))
         return httpx.Response(200, json={"modelNumber": model} if model else {})
+
+    def _status(self, serial: str) -> dict[str, Any]:
+        unit = self.simulated.get(serial)
+        return self.adapter if unit is None else unit.message()
 
     def _tokens(self) -> dict[str, str]:
         self.issued.append(jwt())

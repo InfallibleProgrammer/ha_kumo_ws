@@ -245,6 +245,14 @@ uv run mypy custom_components/ha_kumo_ws
 uv run pytest
 ```
 
+No unit to test on? `tests/simulator.py` simulates one: it takes the integration's commands and sends back the status messages Kumo would. `tests/test_simulator.py` shows how to use it. It is based on the messages in `tests/recordings/`, from one ducted unit in heat, fan and off, so recordings of other units and modes are welcome. To make one, turn on debug logging, use the unit, and run:
+
+```bash
+uv run python scripts/log_to_recording.py home-assistant.log out/
+```
+
+It leaves out serial numbers, IDs and dates. Still read the files before sharing them.
+
 Pull requests use the [template](.github/pull_request_template.md), a type prefix in the title (`feat:`, `fix:`, `docs:`, `ci:`, `chore:`, `refactor:`) and squash merges.
 
 ## Credits
