@@ -2,8 +2,9 @@
 
     uv run python scripts/log_to_recording.py home-assistant.log out/
 
-Only the fields in KEEP are copied. Serial numbers, IDs, dates and the time zone are left out,
-and times are seconds since the first message. Read the result before sharing it.
+Each unit's recordings go in a folder named after its model number (`unknown` if the log does
+not have it). Only the fields in KEEP are copied. Serial numbers, IDs, dates and the time zone are
+left out, and times are seconds since the first message. Read the result before sharing it.
 """
 
 import ast
@@ -38,34 +39,37 @@ _LINE = re.compile(
 )
 
 
-def recordings(lines: list[str]) -> list[list[dict[str, Any]]]:
-    """Messages grouped by unit and session, oldest first."""
+def recordings(lines: list[str]) -> list[tuple[str, list[dict[str, Any]]]]:
+    """Model number and messages of each session, oldest first per unit."""
     units: dict[str, list[tuple[datetime, dict[str, Any]]]] = {}
     for line in lines:
         if match := _LINE.search(line):
             message = ast.literal_eval(match[2])
             time = datetime.fromisoformat(match[1])
             units.setdefault(message["deviceSerial"], []).append((time, message))
-    result: list[list[dict[str, Any]]] = []
+    result: list[tuple[str, list[dict[str, Any]]]] = []
     for messages in units.values():
         previous = start = None
+        numbers = (message.get("modelNumber") for _, message in messages)
+        # Only full messages have the model number. Keep it safe to use as a folder name.
+        number = re.sub(r"[^A-Za-z0-9-]", "_", next(filter(None, numbers), "unknown"))
         for time, message in sorted(messages, key=lambda item: item[0]):
             if previous is None or (time - previous).total_seconds() > SESSION_GAP_S:
                 start = time
-                result.append([])
+                result.append((number, []))
             assert start is not None
             kept = {key: message[key] for key in KEEP if key in message}
-            result[-1].append({"t": round((time - start).total_seconds(), 1), **kept})
+            result[-1][1].append({"t": round((time - start).total_seconds(), 1), **kept})
             previous = time
     return result
 
 
 def main(log: str, folder: str) -> None:
     out = Path(folder)
-    out.mkdir(parents=True, exist_ok=True)
     lines = Path(log).read_text(encoding="utf-8", errors="replace").splitlines()
-    for number, messages in enumerate(recordings(lines), 1):
-        path = out / f"session_{number}.jsonl"
+    for count, (number, messages) in enumerate(recordings(lines), 1):
+        path = out / number / f"session_{count}.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("".join(json.dumps(message) + "\n" for message in messages))
         print(f"{path}: {len(messages)} messages, {messages[-1]['t']:.0f} s")
 

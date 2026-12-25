@@ -12,9 +12,9 @@ from scripts.log_to_recording import KEEP, main
 
 from .conftest import LoadEntry, pass_time
 from .kumo import OFFICE, FakeKumo
-from .simulator import PREHEAT_S, RECORDINGS, SimulatedUnit, recording
+from .simulator import MODELS, PMFY_P06NBMU_ER5, RECORDINGS, SimulatedUnit, recording
 
-NAMES = sorted(path.stem for path in RECORDINGS.glob("*.jsonl"))
+RECORDED = sorted((path.parent.name, path.stem) for path in RECORDINGS.glob("*/*.jsonl"))
 CLIMATE = "climate.office"
 
 
@@ -39,10 +39,10 @@ def _action(hass: HomeAssistant) -> Any:
 # --- the model matches the recordings ----------------------------------------------------
 
 
-@pytest.mark.parametrize("name", NAMES)
-def test_messages_have_the_recorded_fields(name: str) -> None:
-    unit = SimulatedUnit()
-    for message in recording(name):
+@pytest.mark.parametrize(("number", "name"), RECORDED)
+def test_messages_have_the_recorded_fields(number: str, name: str) -> None:
+    unit = SimulatedUnit(MODELS[number])
+    for message in recording(MODELS[number], name):
         assert set(message) <= {"t", *KEEP}
         simulated = unit.message(message["payloadType"])
         assert set(simulated) == set(message) - {"t"}
@@ -51,8 +51,10 @@ def test_messages_have_the_recorded_fields(name: str) -> None:
 
 
 def test_heat_start_follows_the_recording() -> None:
-    recorded = recording("heat_start")
-    unit = SimulatedUnit(app_open=True, power=1, operationMode="heat", spHeat=18, roomTemp=20)
+    recorded = recording(PMFY_P06NBMU_ER5, "heat_start")
+    unit = SimulatedUnit(
+        PMFY_P06NBMU_ER5, app_open=True, power=1, operationMode="heat", spHeat=18, roomTemp=20
+    )
     unit.advance(72)
     unit.command({"spHeat": 21})
     simulated = unit.advance(600)
@@ -66,8 +68,11 @@ def test_heat_start_follows_the_recording() -> None:
 
 
 def test_preheating_outlasts_a_lower_setpoint_but_not_turning_off() -> None:
-    assert [on for _, on in _preheating(recording("setpoint_changes"))] == [True, False]
-    unit = SimulatedUnit(power=1, operationMode="heat", spHeat=21.5, roomTemp=21)
+    assert [on for _, on in _preheating(recording(PMFY_P06NBMU_ER5, "setpoint_changes"))] == [
+        True,
+        False,
+    ]
+    unit = SimulatedUnit(PMFY_P06NBMU_ER5, power=1, operationMode="heat", spHeat=21.5, roomTemp=21)
     unit.advance(60)
     unit.command({"spHeat": 18.5})
     unit.advance(60)
@@ -78,14 +83,14 @@ def test_preheating_outlasts_a_lower_setpoint_but_not_turning_off() -> None:
 
 
 def test_fast_messages_need_the_app() -> None:
-    assert {message["payloadType"] for message in recording("idle")} == {"full"}
-    unit = SimulatedUnit()
+    assert {message["payloadType"] for message in recording(PMFY_P06NBMU_ER5, "idle")} == {"full"}
+    unit = SimulatedUnit(PMFY_P06NBMU_ER5)
     unit.command({"fanSpeed": "low"})
     assert {message["payloadType"] for message in unit.advance(600)} == {"full"}
 
 
 def test_cooling_lowers_the_room_temperature() -> None:
-    unit = SimulatedUnit(power=1, operationMode="cool", spCool=22, roomTemp=23)
+    unit = SimulatedUnit(PMFY_P06NBMU_ER5, power=1, operationMode="cool", spCool=22, roomTemp=23)
     unit.advance(1000)
     assert unit.room["roomTemp"] == 22
 
@@ -93,12 +98,12 @@ def test_cooling_lowers_the_room_temperature() -> None:
 # --- the integration --------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("name", NAMES)
+@pytest.mark.parametrize(("number", "name"), RECORDED)
 async def test_replaying_a_recording(
-    hass: HomeAssistant, kumo: FakeKumo, load_entry: LoadEntry, name: str
+    hass: HomeAssistant, kumo: FakeKumo, load_entry: LoadEntry, number: str, name: str
 ) -> None:
     await load_entry()
-    for message in recording(name):
+    for message in recording(MODELS[number], name):
         kumo.push(OFFICE, **message)
         await hass.async_block_till_done()
         state = hass.states.get(CLIMATE)
@@ -114,7 +119,7 @@ async def test_replaying_a_recording(
 async def test_heating_a_room_from_home_assistant(
     hass: HomeAssistant, kumo: FakeKumo, load_entry: LoadEntry, freezer: FrozenDateTimeFactory
 ) -> None:
-    unit = kumo.simulated[OFFICE] = SimulatedUnit(roomTemp=20, spHeat=21)
+    unit = kumo.simulated[OFFICE] = SimulatedUnit(PMFY_P06NBMU_ER5, roomTemp=20, spHeat=21)
 
     async def run(seconds: int) -> None:
         for _ in range(seconds // 10):
@@ -130,7 +135,7 @@ async def test_heating_a_room_from_home_assistant(
     await run(60)
     assert unit.actual["operationMode"] == "heat"
     assert _action(hass) == "preheating"
-    await run(PREHEAT_S)
+    await run(unit.model.preheat_s)
     assert _action(hass) == "heating"
     await run(600)
     state = hass.states.get(CLIMATE)
@@ -148,12 +153,13 @@ def test_recordings_from_a_log_hold_nothing_private(tmp_path: Path) -> None:
 
     log = tmp_path / "home-assistant.log"
     log.write_text(
-        line("10:00:00.000", power=1, timeZone="SECRET4")
+        line("10:00:00.000", power=1, timeZone="SECRET4", modelNumber="AB-12/C")
         + "2026-01-02 10:00:01.000 INFO something else SECRET5\n"
         + line("10:00:12.340", power=0)
         + line("10:30:00.000", power=1)
     )
     main(str(log), str(tmp_path / "out"))
-    files = sorted((tmp_path / "out").iterdir())
+    assert [folder.name for folder in (tmp_path / "out").iterdir()] == ["AB-12_C"]
+    files = sorted((tmp_path / "out" / "AB-12_C").iterdir())
     read = [[json.loads(row) for row in file.read_text().splitlines()] for file in files]
     assert read == [[{"t": 0, "power": 1}, {"t": 12.3, "power": 0}], [{"t": 0, "power": 1}]]

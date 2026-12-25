@@ -1,40 +1,57 @@
 """A simulated indoor unit that sends the same status messages as Kumo Cloud.
 
-    unit = SimulatedUnit(app_open=True, roomTemp=20)
+    unit = SimulatedUnit(PMFY_P06NBMU_ER5, app_open=True, roomTemp=20)
     unit.command({"power": 1, "operationMode": "heat", "spHeat": 21})
     for message in unit.advance(600):
         ...
 
-The fields and timings come from `recordings/`, taken from one ducted unit in heat, fan and off.
+Each `UnitModel` is a real indoor unit, named after its model number, with timings from the
+messages in `recordings/<model number>/`. So far units were only recorded in heat, fan and off.
 What was not seen there is not simulated: defrost and standby stay off, and how a unit cools is
 a guess that mirrors heating.
 """
 
 import json
 from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 RECORDINGS = Path(__file__).parent / "recordings"
 
+# Kumo Cloud's own timing.
 FAST_DELAY_S = 1  # guess: the recordings do not hold the commands
 FULL_DELAY_S = 12  # a full message follows a fast one by 2 to 20 s
-APPLY_S = 20  # until the unit has taken over a change and `realValues` is empty again
 IDLE_FULL_S = 180  # full messages when nothing changes
-PREHEAT_S = 460  # 463 s in heat_start; it depends on the unit and the weather
-HALF_DEGREE_S = 190  # how fast the room warmed up in heat_start
 
 
-def recording(name: str) -> list[dict[str, Any]]:
+@dataclass(frozen=True, slots=True)
+class UnitModel:
+    """How one real indoor unit behaves."""
+
+    number: str  # model number, also the name of its folder in `recordings/`
+    apply_s: int  # until it has taken over a change and `realValues` is empty again
+    preheat_s: int
+    half_degree_s: int  # how long it takes to warm the room by 0.5 °C; depends on the room
+
+
+# One-way ceiling cassette, cloud only. It preheated for 463 s in heat_start.
+PMFY_P06NBMU_ER5 = UnitModel("PMFY-P06NBMU-ER5", apply_s=20, preheat_s=460, half_degree_s=190)
+
+MODELS = {model.number: model for model in (PMFY_P06NBMU_ER5,)}
+
+
+def recording(model: UnitModel, name: str) -> list[dict[str, Any]]:
     """The messages of one recording; `t` is seconds since the first."""
-    lines = (RECORDINGS / f"{name}.jsonl").read_text().splitlines()
+    lines = (RECORDINGS / model.number / f"{name}.jsonl").read_text().splitlines()
     return [json.loads(line) for line in lines]
 
 
 class SimulatedUnit:
     """One unit behind Kumo Cloud. Time only passes in `advance`."""
 
-    def __init__(self, *, app_open: bool = False, **values: Any) -> None:
+    def __init__(self, model: UnitModel, *, app_open: bool = False, **values: Any) -> None:
+        self.model = model
         self.app_open = app_open  # fast messages are only sent while the Comfort app is open
         self.now = 0
         self.preheating = False
@@ -61,7 +78,7 @@ class SimulatedUnit:
     def command(self, changes: Mapping[str, Any]) -> None:
         """Take the `commands` of a send-command request."""
         self.wanted.update(changes)
-        self._apply_at = self.now + APPLY_S
+        self._apply_at = self.now + self.model.apply_s
         self._announce()
 
     def advance(self, seconds: int) -> list[dict[str, Any]]:
@@ -119,7 +136,7 @@ class SimulatedUnit:
         elif not self._warm and self.room["roomTemp"] < self.actual["spHeat"]:
             # Once started, preheating goes on even if the setpoint is lowered.
             self._warm = True
-            self._preheated_at = self.now + PREHEAT_S
+            self._preheated_at = self.now + self.model.preheat_s
             self._set_preheating(True)
         elif self.now >= self._preheated_at:
             self._set_preheating(False)
@@ -135,7 +152,7 @@ class SimulatedUnit:
         heats = mode == "heat" and not self.preheating and room < self.actual["spHeat"]
         cools = mode == "cool" and room > self.actual["spCool"]
         self._room_s = self._room_s + 1 if heats or cools else 0
-        if self._room_s == HALF_DEGREE_S:
+        if self._room_s == self.model.half_degree_s:
             self._room_s = 0
             self.room["roomTemp"] = room + (0.5 if heats else -0.5)
             self._announce()
