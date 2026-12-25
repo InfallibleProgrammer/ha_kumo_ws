@@ -494,7 +494,6 @@
         "name": "Sub mode",
         "state": {
           "normal": "Normal",
-          "warmup": "Warm-up",
           "defrost": "Defrost",
           "preheat": "Preheat",
           "standby": "Standby",
