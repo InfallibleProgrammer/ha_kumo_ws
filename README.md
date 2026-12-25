@@ -221,10 +221,11 @@ Compared with EnumC's version 2.4.1:
 - **Your password isn't stored.** Only Kumo's self-renewing refresh token is kept. Existing setups switch over automatically. If you go back, you'll be asked to sign in again.
 - **Local units start even if Kumo rejects the login**, as long as every unit has local credentials.
 - **Fahrenheit setpoints** use the Mitsubishi Comfort app's own conversion table.
+- **A unit no longer jumps back to its old state** about 10 seconds after a command when the cloud reports late.
 - **Setpoint steering** starts from the current target when it is turned on again.
 - **Units removed from your account** can be deleted in Home Assistant.
 - New **Indoor unit communication** problem sensor (cloud setups). The "Error code" sensor is renamed **Two-figure code**; its entity ID is unchanged.
-- **Debug logs** show the traffic with local adapters, with private values hidden.
+- **Debug logs** show the traffic with local adapters, with private values hidden and serial numbers shortened to their last 4 characters.
 - Automated tests, type checks and security scans run on every change, plus a weekly check against the newest Home Assistant release and beta.
 
 Release notes for each version are on the [releases page](https://github.com/InfallibleProgrammer/ha_kumo_ws/releases).
