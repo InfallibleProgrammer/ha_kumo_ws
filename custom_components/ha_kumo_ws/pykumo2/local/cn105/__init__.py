@@ -34,9 +34,11 @@ class InfoCode(IntEnum):
 # COMPRESSOR (0x06) is left out on purpose.
 DEFAULT_INFO_CODES = (InfoCode.TEMPERATURES, InfoCode.SUB_MODE)
 
+# The sub mode byte is a set of flags. The filter reminder can stay on for weeks,
+# also while another flag is set, so it is left out.
+_FILTER_FLAG = 0x01
 SUB_MODE_NAMES = {
     0x00: "NORMAL",
-    0x01: "WARMUP",
     0x02: "DEFROST",
     0x04: "PREHEAT",
     0x08: "STANDBY",
@@ -96,7 +98,7 @@ def _decode_compressor(frame: bytes) -> dict[str, _Scalar]:
 
 def _decode_sub_mode(frame: bytes) -> dict[str, _Scalar]:
     return {
-        "sub_mode": SUB_MODE_NAMES.get(frame[8]) if len(frame) > 8 else None,
+        "sub_mode": SUB_MODE_NAMES.get(frame[8] & ~_FILTER_FLAG) if len(frame) > 8 else None,
         "stage": STAGE_NAMES.get(frame[9]) if len(frame) > 9 else None,
         "auto_sub_mode": AUTO_SUB_MODE_NAMES.get(frame[10]) if len(frame) > 10 else None,
     }

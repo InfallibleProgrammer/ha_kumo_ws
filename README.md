@@ -170,7 +170,7 @@ The Kumo Cloud can't accept a remote temperature, so a unit reached only through
 | Off | Off |
 | Held off by automatic off | Idle |
 | Defrost (status, or CN105 0x09 sub mode) | Defrosting |
-| Hot adjust (status), or CN105 0x09 preheat / warmup | Preheating |
+| Hot adjust (status), or CN105 0x09 preheat | Preheating |
 | Fan mode | Fan |
 | Standby (status), CN105 0x09 standby, or CN105 0x06 compressor stopped | Idle |
 | Dry | Drying |

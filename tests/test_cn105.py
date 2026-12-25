@@ -72,6 +72,38 @@ async def test_readings_are_shown(
     assert _value(hass, "fan_stage").lower() == "medium"
 
 
+@pytest.mark.parametrize("filter_flag", [0x00, 0x01])
+@pytest.mark.parametrize(
+    ("mode", "flag", "sub_mode", "action"),
+    [
+        ("heat", 0x00, "normal", "heating"),
+        ("cool", 0x00, "normal", "cooling"),
+        ("heat", 0x02, "defrost", "defrosting"),
+        ("heat", 0x04, "preheat", "preheating"),
+        ("heat", 0x08, "standby", "idle"),
+    ],
+)
+async def test_filter_reminder_does_not_change_the_action(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    setup: Setup,
+    adapters: dict[str, FakeAdapter],
+    mode: str,
+    flag: int,
+    sub_mode: str,
+    action: str,
+    filter_flag: int,
+) -> None:
+    with patch.dict(FakeAdapter.DEFAULTS, {"mode": mode}):
+        await setup(OFFICE, cn105_enabled=True, cn105_codes=[9])
+    adapters[OFFICE].cn105 = {9: bytes([0, 0, flag | filter_flag, 3])}
+    await pass_time(hass, freezer, 91)
+    assert _value(hass, "sub_mode") == sub_mode
+    climate = hass.states.get("climate.office")
+    assert climate is not None
+    assert climate.attributes["hvac_action"] == action
+
+
 async def test_silent_bus_shows_nothing(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory, setup: Setup
 ) -> None:
