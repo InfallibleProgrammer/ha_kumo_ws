@@ -64,6 +64,7 @@ class SimulatedUnit:
             "fanSpeed": "auto",
             "airDirection": "auto",
         }
+        self.sensor_lost = False
         self.room = {"roomTemp": 20, "humidity": 50}
         for key, value in values.items():
             (self.room if key in self.room else self.wanted)[key] = value
@@ -80,6 +81,13 @@ class SimulatedUnit:
         self.wanted.update(changes)
         self._apply_at = self.now + self.model.apply_s
         self._announce()
+
+    def lose_sensor(self) -> None:
+        """Stop getting room readings, as in no_humidity: no humidity, and the last temperature."""
+        self.sensor_lost = True
+
+    def restore_sensor(self) -> None:
+        self.sensor_lost = False
 
     def advance(self, seconds: int) -> list[dict[str, Any]]:
         """Let time pass; the messages sent meanwhile, with `t` in seconds."""
@@ -104,7 +112,9 @@ class SimulatedUnit:
             "hotAdjust": self.preheating,
             "standby": False,
         }
-        room = dict(self.room)
+        room: dict[str, Any] = dict(self.room)
+        if self.sensor_lost:
+            room["humidity"] = None
         if kind == "fast":
             del room["humidity"]
         return {
@@ -148,6 +158,8 @@ class SimulatedUnit:
             self._announce()
 
     def _change_room(self, mode: str) -> None:
+        if self.sensor_lost:
+            return
         room = self.room["roomTemp"]
         heats = mode == "heat" and not self.preheating and room < self.actual["spHeat"]
         cools = mode == "cool" and room > self.actual["spCool"]
