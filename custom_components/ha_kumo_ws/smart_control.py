@@ -236,6 +236,10 @@ async def async_release(
     records.pop(coordinator.serial)
 
 
+def _is_stale(state: DeviceState, now: float) -> bool:
+    return state.updated_at is None or now - state.updated_at > STALE_S
+
+
 class SmartController(UnitController):
     """Sets one unit's fan speed from demand, and powers it off past the setpoint and back on."""
 
@@ -446,15 +450,14 @@ class SmartController(UnitController):
                 self._hass.states.get(self.entity_id),
                 self._coordinator.hub.services.remote_stale_after(self._serial),
             )
-        if state.updated_at is None or now - state.updated_at > STALE_S:
-            return None
-        return state.room_temp
+        return None if _is_stale(state, now) else state.room_temp
 
     def _should_resume(self, mode: HvacMode, state: DeviceState, now: float) -> bool:
         if (temp := self._temperature(state, now)) is None:
-            if not self.entity_id:
+            if not self.entity_id and _is_stale(state, now):
                 return True
             # A sensor that has not loaded yet after a restart, or just went stale, is not yet lost.
+            # Neither is the unit's own reading when it was just sent empty.
             if self._temp_lost_at is None:
                 self._temp_lost_at = now
             return now - self._temp_lost_at >= STALE_S

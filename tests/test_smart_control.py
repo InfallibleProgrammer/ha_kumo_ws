@@ -302,6 +302,23 @@ async def test_uses_the_units_own_sensor_when_none_is_mapped(
     assert controller.parked_mode is None
 
 
+async def test_waits_when_the_units_own_reading_is_empty(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, unit: FakeUnit, start: Start
+) -> None:
+    await start(entity_id=None, auto_off=True)
+    unit.update(room_temp=22.0)
+    await live(hass, freezer, unit, 2 * MINUTE, room=15)
+    unit.update(room_temp=None)
+    await live(hass, freezer, unit, 10 * MINUTE, room=15)
+    unit.update(room_temp=22.0)  # back, and still warm enough
+    await live(hass, freezer, unit, MINUTE, room=15)
+    unit.update(room_temp=None)
+    await live(hass, freezer, unit, 14 * MINUTE, room=15)
+    assert unit.sent == [OFF]
+    await live(hass, freezer, unit, 2 * MINUTE, room=15)
+    assert unit.sent == [OFF, RESUME]
+
+
 # --- stored state -------------------------------------------------------------------------
 
 

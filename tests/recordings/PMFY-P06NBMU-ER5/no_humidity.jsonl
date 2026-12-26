@@ -1,0 +1,1 @@
+{"t": 0.0, "payloadType": "full", "connected": true, "power": 0, "operationMode": "off", "roomTemp": 19.5, "humidity": null, "spCool": 24, "spHeat": 21, "fanSpeed": "auto", "airDirection": "auto", "twoFiguresCode": "A0", "unusualFigures": 32768, "statusDisplay": 1, "displayConfig": {"filter": false, "defrost": false, "hotAdjust": false, "standby": false}, "realValues": {}}
