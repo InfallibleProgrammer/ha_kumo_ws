@@ -36,6 +36,8 @@ _FLOATS = {
     "roomTempOffset": "room_temp_offset",
     "roomTempDisplayOffset": "room_temp_offset",
 }
+# Measured values that a full device_update sends as null once the unit has no reading.
+_READINGS = ("roomTemp", "humidity")
 _INTS = {"rssi": "wifi_rssi", "routerRssi": "wifi_rssi"}
 _STRS = {
     "twoFiguresCode": "error_code",
@@ -139,6 +141,11 @@ class CloudCodec:
             mode["power"] = True
         values.update(mode)
         values.update(_scalars(payload))
+        if payload.get("payloadType") == "full":
+            # Only here does null mean "no reading"; fast messages are incomplete.
+            values.update(
+                {_FLOATS[k]: None for k in _READINGS if k in payload and payload[k] is None}
+            )
         parsed: dict[str, Any] = {
             "fan_speed": FanSpeed.parse(payload.get("fanSpeed")),
             "vane": VaneDirection.parse(payload.get("airDirection")),

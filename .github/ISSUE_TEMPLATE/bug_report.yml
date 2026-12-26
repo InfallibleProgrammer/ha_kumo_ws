@@ -1,0 +1,65 @@
+name: Bug report
+description: Something doesn't work as expected
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a problem! Issues are public, so check logs and files for serial numbers, addresses and names. **Never post your password, tokens or `kumo_cache.json`.**
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead? If the time matters, include it.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Integration version
+      placeholder: 2.6.0-beta.6
+    validations:
+      required: true
+  - type: input
+    id: ha-version
+    attributes:
+      label: Home Assistant version
+      placeholder: 2026.12.3
+    validations:
+      required: true
+  - type: dropdown
+    id: connection
+    attributes:
+      label: How is the unit connected?
+      description: See the unit's Active connection sensor and the connection mode under Configure.
+      options:
+        - Cloud only
+        - Local, with the cloud as fallback
+        - Local only
+        - Not sure
+    validations:
+      required: true
+  - type: input
+    id: unit
+    attributes:
+      label: Indoor unit model
+      description: Also the Wi-Fi adapter model, if you know it.
+      placeholder: PMFY-P06NBMU-ER5
+  - type: dropdown
+    id: app
+    attributes:
+      label: Does the Mitsubishi Comfort app show the same problem?
+      options:
+        - "No"
+        - "Yes"
+        - I didn't check
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics
+      description: On the integration's page, open the ⋮ menu, choose Download diagnostics, and drag the file here.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Errors or warnings from the log. A debug log of the problem helps most; drag the file here.
