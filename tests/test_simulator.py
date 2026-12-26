@@ -89,6 +89,13 @@ def test_fast_messages_need_the_app() -> None:
     assert {message["payloadType"] for message in unit.advance(600)} == {"full"}
 
 
+def test_a_lost_sensor_sends_what_was_recorded() -> None:
+    (recorded,) = recording(PMFY_P06NBMU_ER5, "no_humidity")
+    unit = SimulatedUnit(PMFY_P06NBMU_ER5, spHeat=21, roomTemp=19.5)
+    unit.lose_sensor()
+    assert unit.message() == {key: value for key, value in recorded.items() if key != "t"}
+
+
 def test_cooling_lowers_the_room_temperature() -> None:
     unit = SimulatedUnit(PMFY_P06NBMU_ER5, power=1, operationMode="cool", spCool=22, roomTemp=23)
     unit.advance(1000)
@@ -141,6 +148,52 @@ async def test_heating_a_room_from_home_assistant(
     state = hass.states.get(CLIMATE)
     assert state is not None
     assert (state.state, state.attributes["current_temperature"]) == ("heat", 21)
+
+
+async def test_humidity_is_unknown_while_the_unit_has_no_sensor(
+    hass: HomeAssistant, kumo: FakeKumo, load_entry: LoadEntry, freezer: FrozenDateTimeFactory
+) -> None:
+    unit = kumo.simulated[OFFICE] = SimulatedUnit(PMFY_P06NBMU_ER5, app_open=True, humidity=52)
+
+    async def readings(seconds: int) -> tuple[str, Any, Any]:
+        for message in unit.advance(seconds):
+            kumo.push(OFFICE, **message)
+        await pass_time(hass, freezer, seconds)
+        humidity, climate = hass.states.get("sensor.office_humidity"), hass.states.get(CLIMATE)
+        assert humidity is not None
+        assert climate is not None
+        attributes = climate.attributes
+        return humidity.state, attributes.get("current_humidity"), attributes["current_temperature"]
+
+    await load_entry()
+    assert await readings(200) == ("52.0", 52, 20)
+    unit.command({"fanSpeed": "low"})
+    assert [message["payloadType"] for message in unit.advance(5)] == ["fast"]
+    kumo.push(OFFICE, **unit.message("fast"))  # leaves humidity out, which does not clear it
+    assert await readings(1) == ("52.0", 52, 20)
+    unit.lose_sensor()
+    assert await readings(200) == ("unknown", None, 20)
+    unit.restore_sensor()
+    assert await readings(200) == ("52.0", 52, 20)
+
+
+async def test_empty_room_temperature_leaves_the_unit_usable(
+    hass: HomeAssistant, kumo: FakeKumo, load_entry: LoadEntry
+) -> None:
+    """Not seen from a real unit, so not part of the simulated one."""
+    await load_entry()
+    message = SimulatedUnit(PMFY_P06NBMU_ER5, power=1, operationMode="heat", spHeat=21).message()
+    kumo.push(OFFICE, **message)
+    kumo.push(OFFICE, **{**message, "roomTemp": None})
+    await hass.async_block_till_done()
+    state = hass.states.get(CLIMATE)
+    assert state is not None
+    assert state.attributes["current_temperature"] is None
+    assert (state.state, state.attributes["temperature"]) == ("heat", 21)
+    await hass.services.async_call(
+        "climate", "set_temperature", {"entity_id": CLIMATE, "temperature": 22}, blocking=True
+    )
+    assert kumo.commands[-1]["commands"]["spHeat"] == 22
 
 
 # --- making a recording -------------------------------------------------------------------

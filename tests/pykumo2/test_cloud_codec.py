@@ -136,6 +136,21 @@ def test_decode_device_drops_garbage() -> None:
     assert CODEC.decode_device({"spHeat": "hot", "fanSpeed": "turbo", "rssi": 1.5}) == {}
 
 
+@pytest.mark.parametrize("key", ["roomTemp", "humidity"])
+def test_only_a_full_message_clears_a_reading(key: str) -> None:
+    field = {"roomTemp": "room_temp", "humidity": "humidity"}[key]
+    assert CODEC.decode_device({"payloadType": "full", key: None}) == {field: None}
+    assert CODEC.decode_device({"payloadType": "full"}) == {}
+    assert CODEC.decode_device({"payloadType": "full", key: "n/a"}) == {}
+    assert CODEC.decode_device({"payloadType": "fast", key: None}) == {}
+    assert CODEC.decode_device({key: None}) == {}
+
+
+def test_a_full_message_does_not_clear_settings() -> None:
+    empty = dict.fromkeys(("spHeat", "spCool", "rssi", "fanSpeed", "power", "operationMode"))
+    assert CODEC.decode_device({"payloadType": "full", **empty}) == {}
+
+
 def test_decode_event_routing() -> None:
     assert CODEC.decode_event("device_update", {"power": 1}) is None
     assert CODEC.decode_event("profile_update", {"deviceSerial": "S1"}) is None

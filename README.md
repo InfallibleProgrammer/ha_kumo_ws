@@ -82,7 +82,7 @@ Wireless temperature sensors paired to a unit in the Mitsubishi app (PAC-USWHS00
 
 | Entity | Available on | Notes |
 |---|---|---|
-| Humidity | units that report it | |
+| Humidity | units that report it | Unknown while the unit has no reading, for example when its sensor stops reporting. |
 | Filter | all | Problem sensor; on when the unit asks for a filter clean. |
 | Indoor unit communication | cloud setups | Problem sensor; on when Kumo reports a communication fault between the adapter and the unit. |
 | Kumo Cloud connection | cloud setups | Diagnostic. |
@@ -128,7 +128,7 @@ Open **Settings → Devices & services → Mitsubishi Comfort (WS) → Configure
 ### Automatic off
 - Mitsubishi units keep the indoor fan running after the room reaches the setpoint, and there is no fan-off command. When enabled, the unit is powered off once the room has passed the setpoint by the off margin for the dwell time, and powered back on in the same mode once it drifts back past the restart margin.
 - While held off, the climate entity keeps showing the intended mode with action Idle.
-- The hold survives Home Assistant restarts. If the mapped temperature sensor stays unavailable for 15 minutes, the unit is powered back on.
+- The hold survives Home Assistant restarts. If the room temperature (from the mapped sensor, or else from the unit) stays unavailable for 15 minutes, the unit is powered back on.
 - Turning the unit off or changing the mode from Home Assistant, or powering it on externally, cancels the hold. Turn the unit off from Home Assistant rather than the remote: an off from the remote can't be seen while the unit is already held off.
 
 ### Options
