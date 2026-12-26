@@ -59,7 +59,7 @@ Go to **Settings → Devices & services → Add integration** and pick **Mitsubi
 | Method | When to use it |
 |---|---|
 | **Cloud websocket only** (recommended) | Most setups. Sign in with your Mitsubishi Comfort email and password, then choose the sites to add. |
-| **Existing local unit credential backup** | You used [dlarrick/hass-kumo](https://github.com/dlarrick/hass-kumo) before. Paste the contents of the `kumo_cache.json` it saved in your Home Assistant configuration folder. Units are then reached on your network first, with the cloud as a fallback. Keep a copy of that file until setup is done. |
+| **Existing local unit credential backup** | You used [dlarrick/hass-kumo](https://github.com/dlarrick/hass-kumo) before. Paste the contents of the `kumo_cache.json` it saved in your Home Assistant configuration folder. Units are then reached on your network first, with the cloud as a fallback. Not yet tested on a real adapter, see [Known limitations](#known-limitations). Keep a copy of that file until setup is done. |
 | Fetch local credentials from the cloud | Currently broken on Mitsubishi's side; use one of the above. |
 
 During setup you can also map a Home Assistant temperature sensor to each unit (see [Remote temperature sensor](#remote-temperature-sensor)) and turn on [Smart control](#smart-control). Both can be changed later under **Configure**.
@@ -188,6 +188,7 @@ The Compressor sensor needs CN105 code 0x06. The 0x03 runtime counter is still e
 
 ## Known limitations
 
+- **Local control hasn't been tested on a real adapter yet.** It's covered by automated tests only, because the maintainer's unit is cloud-only. If you use it, please [share how it goes](https://github.com/InfallibleProgrammer/ha_kumo_ws/issues/26).
 - **The cloud can't accept a remote temperature.** Cloud-only units use setpoint steering instead (see above). Feeding the sensor reading straight to the unit needs local credentials.
 - **Fetching local credentials from the cloud is broken** on Mitsubishi's side. Import a `kumo_cache.json` backup instead.
 - **Cloud rate limits.** Mitsubishi limits cloud calls; the integration keeps headroom for your commands, and the two diagnostic sensors show the remaining budget.
@@ -202,7 +203,7 @@ The Compressor sensor needs CN105 code 0x06. The 0x03 runtime counter is still e
 - **A unit you removed is still listed.** Once it's gone from your Mitsubishi Comfort account, reload the integration (or wait for the daily refresh), then open the unit's device page and choose **Delete** from the ⋮ menu. Units still in the account can't be deleted, and neither can units that still answer on your network. Entries that only use local credentials have no account to check against, so their units can't be deleted this way.
 - **Debug logs.** On the integration's page, choose **Enable debug logging**, reproduce the problem, then **Disable debug logging** to download the log. For local units, the log includes each request to the adapter and its reply, with names, addresses and unknown text hidden. Serial numbers are shortened to their last 4 characters, and passwords and tokens are left out. Home Assistant's own messages aren't changed, so still look through a log before posting it.
 - **Diagnostics.** Download diagnostics from the integration's ⋮ menu; sensitive values are redacted.
-- **Report problems** in [this repository's issues](https://github.com/InfallibleProgrammer/ha_kumo_ws/issues).
+- **Report problems** with the [bug report form](https://github.com/InfallibleProgrammer/ha_kumo_ws/issues/new?template=bug_report.yml).
 
 ## Removal
 
