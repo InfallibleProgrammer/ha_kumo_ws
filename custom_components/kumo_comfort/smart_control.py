@@ -369,8 +369,9 @@ class SmartController(UnitController):
         """Whether a parked unit was really turned on elsewhere.
 
         Kumo Cloud sometimes reports a unit that is off as on, once. So the unit is asked for
-        its status, and it counts as on when the newest report since then still says so. If it
-        doesn't answer, the next regular report decides.
+        its status, and it counts as on when the newest live update since then still says so. If
+        it doesn't answer, the next regular one decides. A status fetched from the cloud doesn't
+        count: that can be the same wrong report again.
         """
         if self._coordinator.link_is_local:
             return True  # read from the unit itself
@@ -379,11 +380,11 @@ class SmartController(UnitController):
             _LOGGER.debug("%s reported on while parked, checking", short_serial(self._serial))
             self._spawn(self._coordinator.async_request_status(), "power check")
             return False
-        reported = state.power_reported_at
+        pushed = state.power_pushed_at
         return (
             now - self._power_check_at >= POWER_CHECK_S
-            and reported is not None
-            and reported > self._power_check_at
+            and pushed is not None
+            and pushed > self._power_check_at
         )
 
     def _evaluate_running(self, state: DeviceState, now: float) -> None:

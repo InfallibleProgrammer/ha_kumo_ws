@@ -78,7 +78,7 @@ class DeviceState:
     link_state: LinkState | None = None
     source: TransportKind | None = None
     updated_at: float | None = None
-    power_reported_at: float | None = None  # updated_at also moves without a new report
+    power_pushed_at: float | None = None  # last live update that said whether it is on
     command_capabilities: Capabilities | None = None
 
     @property
@@ -102,7 +102,7 @@ _PATCHABLE = frozenset(f.name for f in dataclasses.fields(DeviceState)) - {
     "serial",
     "source",
     "updated_at",
-    "power_reported_at",
+    "power_pushed_at",
 }
 
 
@@ -131,10 +131,4 @@ def apply_patch(
     values = {k: v for k, v in patch.values.items() if k in _PATCHABLE}
     if holds is not None:
         values = holds.filter(state.serial, values, now, since)
-    return dataclasses.replace(
-        state,
-        **values,
-        source=patch.source,
-        updated_at=patch.at,
-        power_reported_at=patch.at if "power" in patch.values else state.power_reported_at,
-    )
+    return dataclasses.replace(state, **values, source=patch.source, updated_at=patch.at)

@@ -292,6 +292,19 @@ async def test_turned_on_elsewhere_is_confirmed_by_the_next_report_without_an_an
     assert unit.status_requests == 1
 
 
+async def test_a_fetched_status_does_not_confirm_a_power_on(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, unit: FakeUnit, parked: SmartController
+) -> None:
+    unit.link_is_local = False
+    await live(hass, freezer, unit, MINUTE, room=21)
+    for _ in range(3):
+        unit.update(pushed=False, power=True)
+        await live(hass, freezer, unit, MINUTE, room=21)
+    assert parked.parked_mode is HvacMode.HEAT
+    unit.update(power=True)  # live updates are back
+    assert parked.parked_mode is None
+
+
 async def test_turn_on_in_home_assistant_resumes_at_once(
     unit: FakeUnit, parked: SmartController
 ) -> None:

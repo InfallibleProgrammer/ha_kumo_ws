@@ -63,11 +63,11 @@ class FakeUnit:
         for listener in list(self.listeners):
             listener()
 
-    def update(self, **state: Any) -> None:
-        """A poll result."""
+    def update(self, *, pushed: bool = True, **state: Any) -> None:
+        """A live update, or a poll result."""
         now = self.hub.clock.now()
-        if "power" in state:
-            state["power_reported_at"] = now
+        if pushed and "power" in state:
+            state["power_pushed_at"] = now
         self.data = dataclasses.replace(self.data, updated_at=now, **state)
         self.async_update_listeners()
 

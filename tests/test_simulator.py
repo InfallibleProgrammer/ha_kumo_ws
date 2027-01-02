@@ -183,6 +183,38 @@ async def test_automatic_off_survives_a_wrong_on_report(
     assert _action(hass) in ("preheating", "heating")
 
 
+async def test_automatic_off_survives_wrong_reports_without_live_updates(
+    hass: HomeAssistant, kumo: FakeKumo, load_entry: LoadEntry, freezer: FrozenDateTimeFactory
+) -> None:
+    unit = kumo.simulated[OFFICE] = SimulatedUnit(
+        PMFY_P06NBMU_ER5, power=1, operationMode="heat", spHeat=20, roomTemp=22
+    )
+
+    async def run(minutes: int, *, pushes: bool = True) -> None:
+        for _ in range(minutes):
+            for message in unit.advance(60):
+                if pushes:
+                    kumo.push(OFFICE, **message)
+            await pass_time(hass, freezer, 60)
+
+    await load_entry(fan_park_defaults={"enabled": True})
+    await run(20)
+    assert unit.actual["power"] == 0
+
+    del kumo.simulated[OFFICE]
+    kumo.adapter |= {"power": 1, "operationMode": "heat", "roomTemp": 22, "spHeat": 20}
+    sent = [command["deviceSerial"] for command in kumo.commands].count(OFFICE)
+    for _ in range(45):  # several status checks in a row say on
+        await run(1, pushes=False)
+        assert _action(hass) == "idle"
+    assert [command["deviceSerial"] for command in kumo.commands].count(OFFICE) == sent
+
+    kumo.simulated[OFFICE] = unit
+    unit.room["roomTemp"] = 18
+    await run(5)
+    assert unit.actual["power"] == 1
+
+
 async def test_humidity_is_unknown_while_the_unit_has_no_sensor(
     hass: HomeAssistant, kumo: FakeKumo, load_entry: LoadEntry, freezer: FrozenDateTimeFactory
 ) -> None:

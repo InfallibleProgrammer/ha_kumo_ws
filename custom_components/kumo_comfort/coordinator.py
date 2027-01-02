@@ -215,7 +215,10 @@ class KumoDeviceCoordinator(DataUpdateCoordinator[DeviceState]):
     def async_handle_push(self, patch: StatePatch) -> None:
         """Apply a socket push; it counts as a read that started now."""
         self.last_update_success = True
-        self._publish(self._merge(patch, self.holds.begin_read()))
+        state = self._merge(patch, self.holds.begin_read())
+        if "power" in patch.values:
+            state = dataclasses.replace(state, power_pushed_at=patch.at)
+        self._publish(state)
 
     async def _async_update_data(self) -> DeviceState:
         self.hub.async_check_cloud_auth(self.serial)
