@@ -2,7 +2,7 @@
   "config": {
     "step": {
       "user": {
-        "title": "Mitsubishi Comfort (Kumo)",
+        "title": "Mitsubishi Comfort (cloud + local)",
         "description": "Choose how to set up the integration.",
         "menu_options": {
           "cloud_ws": "Set up using cloud websocket only (Recommended)",
@@ -574,7 +574,7 @@
       "message": "Unset cannot be selected as the temperature source."
     },
     "api_setup_required": {
-      "message": "Set up a remote temperature sensor for this unit first: Settings > Devices & services > Mitsubishi Comfort (WS) > Configure > Remote temperature sensor."
+      "message": "Set up a remote temperature sensor for this unit first: Settings > Devices & services > Mitsubishi Comfort (cloud + local) > Configure > Remote temperature sensor."
     },
     "command_failed": {
       "message": "The command failed: {error}."
