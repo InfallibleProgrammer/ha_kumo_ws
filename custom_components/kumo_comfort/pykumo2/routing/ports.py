@@ -42,6 +42,8 @@ class CloudPort(Protocol):
 
     async def async_request_profile(self, serial: str) -> None: ...
 
+    async def async_request_status(self, serial: str) -> None: ...
+
 
 class UnitAddress(Protocol):
     """Address fields of stored unit credentials."""

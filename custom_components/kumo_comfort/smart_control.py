@@ -43,6 +43,7 @@ _LOGGER = logging.getLogger(__name__)
 
 SMART_FAN_MODE = "dynamic"
 SETTLE_S = 30.0
+POWER_CHECK_S = 20.0  # a full status can follow a short one by this long
 EVAL_S = 30
 STALE_S = 900.0
 PARK_RETRY_S = 300.0
@@ -268,6 +269,7 @@ class SmartController(UnitController):
         self._retry_at = 0.0
         self._fan_at: float | None = None
         self._temp_lost_at: float | None = None
+        self._power_check_at: float | None = None
 
     @property
     def parked_mode(self) -> HvacMode | None:
@@ -297,6 +299,7 @@ class SmartController(UnitController):
     def async_cancel(self) -> None:
         """Stop parking without a command (HA off, mode change, external power-on)."""
         self._epoch += 1
+        self._power_check_at = None
         if self._records.pop(self._serial) is not None:
             self._coordinator.async_update_listeners()
 
@@ -353,13 +356,36 @@ class SmartController(UnitController):
 
     def _evaluate_parked(self, record: Park, state: DeviceState, now: float) -> None:
         if state.power:
-            if now >= self._settle_until:
+            if now >= self._settle_until and self._power_on_confirmed(state, now):
                 self.async_cancel()
             return
+        self._power_check_at = None
         if now < self._retry_at or now - record.at < self.options.min_off:
             return
         if self._should_resume(record.mode, state, now):
             self._spawn(self._async_resume(record.mode), "resume")
+
+    def _power_on_confirmed(self, state: DeviceState, now: float) -> bool:
+        """Whether a parked unit was really turned on elsewhere.
+
+        Kumo Cloud sometimes reports a unit that is off as on, once. So the unit is asked for
+        its status, and it counts as on when the newest live update since then still says so. If
+        it doesn't answer, the next regular one decides. A status fetched from the cloud doesn't
+        count: that can be the same wrong report again.
+        """
+        if self._coordinator.link_is_local:
+            return True  # read from the unit itself
+        if self._power_check_at is None:
+            self._power_check_at = now
+            _LOGGER.debug("%s reported on while parked, checking", short_serial(self._serial))
+            self._spawn(self._coordinator.async_request_status(), "power check")
+            return False
+        pushed = state.power_pushed_at
+        return (
+            now - self._power_check_at >= POWER_CHECK_S
+            and pushed is not None
+            and pushed > self._power_check_at
+        )
 
     def _evaluate_running(self, state: DeviceState, now: float) -> None:
         mode = state.mode
@@ -484,7 +510,7 @@ class SmartController(UnitController):
     async def _async_park(self, mode: HvacMode) -> None:
         epoch, on_since = self._epoch, self._on_since
         error: HomeAssistantError | None = None
-        self._temp_lost_at = None
+        self._temp_lost_at = self._power_check_at = None
         with self._hold():
             try:
                 await self._records.async_set(self._serial, mode, self._clock.now())

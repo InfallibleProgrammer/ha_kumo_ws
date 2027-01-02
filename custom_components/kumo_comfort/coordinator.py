@@ -215,7 +215,10 @@ class KumoDeviceCoordinator(DataUpdateCoordinator[DeviceState]):
     def async_handle_push(self, patch: StatePatch) -> None:
         """Apply a socket push; it counts as a read that started now."""
         self.last_update_success = True
-        self._publish(self._merge(patch, self.holds.begin_read()))
+        state = self._merge(patch, self.holds.begin_read())
+        if "power" in patch.values:
+            state = dataclasses.replace(state, power_pushed_at=patch.at)
+        self._publish(state)
 
     async def _async_update_data(self) -> DeviceState:
         self.hub.async_check_cloud_auth(self.serial)
@@ -264,6 +267,15 @@ class KumoDeviceCoordinator(DataUpdateCoordinator[DeviceState]):
         if entry.sw_version != firmware:
             registry.async_update_device(entry.id, sw_version=firmware)
         self._sw_version = firmware
+
+    async def async_request_status(self) -> None:
+        """Ask the unit itself for its status. The answer, if any, arrives as a push."""
+        try:
+            await self.link.async_request_status()
+        except KumoError as err:
+            _LOGGER.debug(
+                "Status request for %s failed: %s", short_serial(self.serial), type(err).__name__
+            )
 
     async def async_run_exclusive[T](self, job: Callable[[], Awaitable[T]]) -> T | None:
         """Run job with no command or poll in flight on this unit; None once closing."""

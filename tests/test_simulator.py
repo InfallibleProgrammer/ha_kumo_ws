@@ -8,6 +8,8 @@ import pytest
 from freezegun.api import FrozenDateTimeFactory
 from homeassistant.core import HomeAssistant
 
+from custom_components.kumo_comfort.pykumo2.cloud.socket import CloudSocketSession
+from custom_components.kumo_comfort.pykumo2.transport import LeaseReason
 from scripts.log_to_recording import KEEP, main
 
 from .conftest import LoadEntry, pass_time
@@ -148,6 +150,69 @@ async def test_heating_a_room_from_home_assistant(
     state = hass.states.get(CLIMATE)
     assert state is not None
     assert (state.state, state.attributes["current_temperature"]) == ("heat", 21)
+
+
+async def test_automatic_off_survives_a_wrong_on_report(
+    hass: HomeAssistant, kumo: FakeKumo, load_entry: LoadEntry, freezer: FrozenDateTimeFactory
+) -> None:
+    unit = kumo.simulated[OFFICE] = SimulatedUnit(
+        PMFY_P06NBMU_ER5, power=1, operationMode="heat", spHeat=20, roomTemp=22
+    )
+
+    async def run(minutes: int) -> None:
+        for _ in range(minutes * 6):
+            for message in unit.advance(10):
+                kumo.push(OFFICE, **message)
+            await pass_time(hass, freezer, 10)
+
+    await load_entry(fan_park_defaults={"enabled": True})
+    await run(20)
+    assert unit.actual["power"] == 0
+    assert _action(hass) == "idle"
+
+    kumo.push(OFFICE, **{**unit.message(), "power": 1, "operationMode": "heat"})
+    await run(5)  # its next regular messages say off
+    assert _action(hass) == "idle"
+    assert unit.actual["power"] == 0
+    acquire: Any = CloudSocketSession.acquire
+    assert (OFFICE, LeaseReason.STATUS_CHECK) in [call.args for call in acquire.await_args_list]
+
+    unit.room["roomTemp"] = 18
+    await run(5)
+    assert unit.actual["power"] == 1
+    assert _action(hass) in ("preheating", "heating")
+
+
+async def test_automatic_off_survives_wrong_reports_without_live_updates(
+    hass: HomeAssistant, kumo: FakeKumo, load_entry: LoadEntry, freezer: FrozenDateTimeFactory
+) -> None:
+    unit = kumo.simulated[OFFICE] = SimulatedUnit(
+        PMFY_P06NBMU_ER5, power=1, operationMode="heat", spHeat=20, roomTemp=22
+    )
+
+    async def run(minutes: int, *, pushes: bool = True) -> None:
+        for _ in range(minutes):
+            for message in unit.advance(60):
+                if pushes:
+                    kumo.push(OFFICE, **message)
+            await pass_time(hass, freezer, 60)
+
+    await load_entry(fan_park_defaults={"enabled": True})
+    await run(20)
+    assert unit.actual["power"] == 0
+
+    del kumo.simulated[OFFICE]
+    kumo.adapter |= {"power": 1, "operationMode": "heat", "roomTemp": 22, "spHeat": 20}
+    sent = [command["deviceSerial"] for command in kumo.commands].count(OFFICE)
+    for _ in range(45):  # several status checks in a row say on
+        await run(1, pushes=False)
+        assert _action(hass) == "idle"
+    assert [command["deviceSerial"] for command in kumo.commands].count(OFFICE) == sent
+
+    kumo.simulated[OFFICE] = unit
+    unit.room["roomTemp"] = 18
+    await run(5)
+    assert unit.actual["power"] == 1
 
 
 async def test_humidity_is_unknown_while_the_unit_has_no_sensor(

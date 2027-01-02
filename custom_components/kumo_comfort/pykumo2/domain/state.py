@@ -78,6 +78,7 @@ class DeviceState:
     link_state: LinkState | None = None
     source: TransportKind | None = None
     updated_at: float | None = None
+    power_pushed_at: float | None = None  # last live update that said whether it is on
     command_capabilities: Capabilities | None = None
 
     @property
@@ -101,6 +102,7 @@ _PATCHABLE = frozenset(f.name for f in dataclasses.fields(DeviceState)) - {
     "serial",
     "source",
     "updated_at",
+    "power_pushed_at",
 }
 
 

@@ -84,6 +84,7 @@ class FakeCloud:
         self.acquired: list[tuple[str, LeaseReason, bool]] = []
         self.released: list[tuple[str, LeaseReason]] = []
         self.profile_requests = 0
+        self.status_requests: list[str] = []
 
     def supports(self, command: Command) -> bool:
         return self.supported
@@ -111,6 +112,9 @@ class FakeCloud:
 
     async def async_request_profile(self, serial: str) -> None:
         self.profile_requests += 1
+
+    async def async_request_status(self, serial: str) -> None:
+        self.status_requests.append(serial)
 
 
 @dataclass

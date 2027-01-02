@@ -103,6 +103,13 @@ class CloudTransport:
         finally:
             await self._socket.release(serial, LeaseReason.PROFILE_BOOTSTRAP)
 
+    async def async_request_status(self, serial: str) -> None:
+        """Ask the unit for a fresh status; the answer arrives as a push."""
+        try:
+            await self._socket.acquire(serial, LeaseReason.STATUS_CHECK, force=("iuStatus",))
+        finally:
+            await self._socket.release(serial, LeaseReason.STATUS_CHECK)
+
     async def async_release(self, serial: str, reason: LeaseReason) -> None:
         await self._socket.release(serial, reason)
 

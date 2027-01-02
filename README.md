@@ -129,7 +129,7 @@ Open **Settings → Devices & services → Mitsubishi Comfort (cloud + local) �
 - Mitsubishi units keep the indoor fan running after the room reaches the setpoint, and there is no fan-off command. When enabled, the unit is powered off once the room has passed the setpoint by the off margin for the dwell time, and powered back on in the same mode once it drifts back past the restart margin.
 - While held off, the climate entity keeps showing the intended mode with action Idle.
 - The hold survives Home Assistant restarts. If the room temperature (from the mapped sensor, or else from the unit) stays unavailable for 15 minutes, the unit is powered back on.
-- Turning the unit off or changing the mode from Home Assistant, or powering it on externally, cancels the hold. Turn the unit off from Home Assistant rather than the remote: an off from the remote can't be seen while the unit is already held off.
+- Turning the unit off or changing the mode from Home Assistant, or powering it on externally, cancels the hold. Kumo Cloud sometimes reports a unit as on by mistake, so on a cloud connection the unit is first asked for its status. If it doesn't answer, the next live update decides. Turn the unit off from Home Assistant rather than the remote: an off from the remote can't be seen while the unit is already held off.
 
 ### Options
 

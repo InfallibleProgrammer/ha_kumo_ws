@@ -158,6 +158,11 @@ class DeviceLink:
         """Make the next cloud poll fetch status now."""
         self._cloud_ref = self._clock.monotonic() - self._backstop
 
+    async def async_request_status(self) -> None:
+        """Ask the unit for a fresh status through the cloud; it arrives as a push."""
+        if self._cloud is not None and not self._closed:
+            await self._cloud.async_request_status(self.serial)
+
     def validate(
         self, command: Command, state: DeviceState, caps: Capabilities | None = None
     ) -> Command:

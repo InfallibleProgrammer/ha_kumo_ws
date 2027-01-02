@@ -234,6 +234,77 @@ async def test_turned_on_elsewhere_stays_on(
     assert unit.sent == []
 
 
+@pytest.mark.parametrize("repeated_after", [None, 5])
+async def test_wrong_on_report_from_the_cloud_keeps_the_unit_managed(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    unit: FakeUnit,
+    parked: SmartController,
+    repeated_after: int | None,
+) -> None:
+    """The report was seen on real units: on once, and off again two to three minutes later."""
+    unit.link_is_local = False
+    await live(hass, freezer, unit, 6 * MINUTE, room=21)
+    unit.update(power=True)
+    if repeated_after is not None:
+        await wait(hass, freezer, repeated_after)
+        unit.update(power=True)
+        await wait(hass, freezer, 5)
+        unit.update(power=False)  # the unit's answer
+    else:
+        await live(hass, freezer, unit, 2 * MINUTE, room=21)  # updates that say nothing about power
+        assert parked.parked_mode is HvacMode.HEAT
+        unit.update(power=False)
+    assert parked.parked_mode is HvacMode.HEAT
+    assert unit.status_requests == 1
+    assert unit.sent == []
+
+    await live(hass, freezer, unit, MINUTE, room=19)
+    assert unit.sent == [RESUME]
+
+
+async def test_turned_on_elsewhere_is_confirmed_by_the_unit(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, unit: FakeUnit, parked: SmartController
+) -> None:
+    unit.link_is_local = False
+    await live(hass, freezer, unit, MINUTE, room=21)
+    unit.update(power=True)
+    await wait(hass, freezer, 5)
+    unit.update(power=True)  # the unit's answer
+    await live(hass, freezer, unit, MINUTE, room=21)
+    assert parked.parked_mode is None
+
+    unit.update(power=False)  # and off again with the remote: it stays off
+    await live(hass, freezer, unit, 10 * MINUTE, room=15)
+    assert unit.sent == []
+
+
+async def test_turned_on_elsewhere_is_confirmed_by_the_next_report_without_an_answer(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, unit: FakeUnit, parked: SmartController
+) -> None:
+    unit.link_is_local = False
+    await live(hass, freezer, unit, MINUTE, room=21)
+    unit.update(power=True)
+    await live(hass, freezer, unit, 3 * MINUTE, room=21)
+    assert parked.parked_mode is HvacMode.HEAT
+    unit.update(power=True)
+    assert parked.parked_mode is None
+    assert unit.status_requests == 1
+
+
+async def test_a_fetched_status_does_not_confirm_a_power_on(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, unit: FakeUnit, parked: SmartController
+) -> None:
+    unit.link_is_local = False
+    await live(hass, freezer, unit, MINUTE, room=21)
+    for _ in range(3):
+        unit.update(pushed=False, power=True)
+        await live(hass, freezer, unit, MINUTE, room=21)
+    assert parked.parked_mode is HvacMode.HEAT
+    unit.update(power=True)  # live updates are back
+    assert parked.parked_mode is None
+
+
 async def test_turn_on_in_home_assistant_resumes_at_once(
     unit: FakeUnit, parked: SmartController
 ) -> None:

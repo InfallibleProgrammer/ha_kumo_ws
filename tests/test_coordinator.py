@@ -11,7 +11,12 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import issue_registry as ir
 
 from custom_components.kumo_comfort.const import DOMAIN
-from custom_components.kumo_comfort.pykumo2.errors import LocalAuthError, LocalTimeoutError
+from custom_components.kumo_comfort.pykumo2.cloud.transport import CloudTransport
+from custom_components.kumo_comfort.pykumo2.errors import (
+    CloudError,
+    LocalAuthError,
+    LocalTimeoutError,
+)
 
 from .conftest import ENTRY_ID, PACKAGE, LoadEntry, Setup, pass_time
 from .kumo import BEDROOM, OFFICE, FakeAdapter, FakeKumo
@@ -120,6 +125,17 @@ async def test_firmware_version_is_shown_on_the_device(
         assert version() == firmware
     kumo.push("SERIAL-GONE", "adapter_update", firmwareVersion="9")  # not ours; ignored
     assert version() == "2.0.2"
+
+
+async def test_failed_status_request_is_only_logged(
+    hass: HomeAssistant, load_entry: LoadEntry, caplog: pytest.LogCaptureFixture
+) -> None:
+    entry = await load_entry()
+    coordinator = entry.runtime_data.coordinators[OFFICE]
+    caplog.set_level("DEBUG")
+    with patch.object(CloudTransport, "async_request_status", side_effect=CloudError("no")):
+        await coordinator.async_request_status()
+    assert "failed: CloudError" in caplog.text
 
 
 async def test_change_the_unit_never_takes_is_undone(

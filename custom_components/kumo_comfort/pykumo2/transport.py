@@ -26,6 +26,7 @@ class LeaseReason(StrEnum):
     CLOUD_ONLY = "cloud_only"
     CREDENTIAL_REFRESH = "credential_refresh"
     PROFILE_BOOTSTRAP = "profile_bootstrap"
+    STATUS_CHECK = "status_check"
 
 
 class Transport(Protocol):

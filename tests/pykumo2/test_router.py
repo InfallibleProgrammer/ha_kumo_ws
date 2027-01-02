@@ -438,6 +438,15 @@ async def test_unexpected_refresh_error_is_logged(caplog: pytest.LogCaptureFixtu
     assert "Background task for …S1 failed" in caplog.text
 
 
+async def test_status_request_needs_the_cloud() -> None:
+    cloud = Rig(ConnectionMode.CLOUD_ONLY, has_local=False)
+    await cloud.link.async_request_status()
+    assert cloud.cloud.status_requests == ["S1"]
+    local = Rig(ConnectionMode.LOCAL_ONLY)
+    await local.link.async_request_status()
+    assert local.cloud.status_requests == []
+
+
 async def test_failed_profile_request_is_tried_again() -> None:
     rig = Rig(ConnectionMode.CLOUD_ONLY, has_local=False)
     rig.link.need_profile = True

@@ -410,6 +410,15 @@ async def test_local_only_command_is_refused() -> None:
         await rig.transport.async_execute("S1", RebootAdapter(), DeviceState("S1"))
 
 
+async def test_status_request_leaves_the_routing_lease_alone() -> None:
+    rig = TransportRig()
+    await rig.transport.async_acquire("S1", LeaseReason.CLOUD_ONLY)
+    rig.client.emitted.clear()
+    await rig.transport.async_request_status("S1")
+    assert rig.client.emitted == [("force_adapter_request", ("S1", "iuStatus"))]
+    assert rig.socket_rig.socket.leases == {("S1", LeaseReason.CLOUD_ONLY)}
+
+
 async def test_leases_force_the_right_requests() -> None:
     rig = TransportRig()
     await rig.transport.async_acquire("S1", FALLBACK, want_profile=True)
