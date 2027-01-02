@@ -298,21 +298,39 @@ async def test_cloud_only_holds_a_permanent_lease_and_backstops() -> None:
     assert (await rig.link.async_poll(NODES)).values == {"link_state": LinkState.CLOUD_ONLY}
     assert rig.cloud.fetches == 0
 
-    rig.clock.advance(900)
+    rig.clock.advance(300)
     patch = await rig.link.async_poll(NODES)
     assert rig.cloud.fetches == 1
     assert patch.values == {"power": False, "link_state": LinkState.CLOUD_ONLY}
 
     # A push resets the backstop; request_backstop forces one.
-    rig.clock.advance(899)
+    rig.clock.advance(299)
     rig.link.on_push(StatePatch(TransportKind.CLOUD, {}, rig.clock.now()))
-    rig.clock.advance(899)
+    rig.clock.advance(299)
     await rig.link.async_poll(NODES)
     assert rig.cloud.fetches == 1
     rig.link.request_backstop()
     await rig.link.async_poll(NODES)
     assert rig.cloud.fetches == 2
     assert await rig.link.async_execute(ON, STATE) is TransportKind.CLOUD
+
+
+async def test_backstop_runs_every_minute_without_live_updates() -> None:
+    rig = Rig(ConnectionMode.CLOUD_ONLY, has_local=False)
+    await rig.link.async_start()
+    rig.cloud.live = False
+    for fetches in (1, 2, 3):
+        rig.clock.advance(59.1)  # Home Assistant's 60 s timer can run early
+        await rig.link.async_poll(NODES)
+        assert rig.cloud.fetches == fetches
+    rig.clock.advance(30)
+    await rig.link.async_poll(NODES)
+    assert rig.cloud.fetches == 3
+
+    rig.cloud.live = True
+    rig.clock.advance(200)
+    await rig.link.async_poll(NODES)
+    assert rig.cloud.fetches == 3
 
 
 async def test_failed_backstop_keeps_state_and_waits_another_interval() -> None:

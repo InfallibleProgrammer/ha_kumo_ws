@@ -196,6 +196,48 @@ async def test_empty_room_temperature_leaves_the_unit_usable(
     assert kumo.commands[-1]["commands"]["spHeat"] == 22
 
 
+async def test_changes_show_within_minutes_without_a_push(
+    hass: HomeAssistant, kumo: FakeKumo, load_entry: LoadEntry, freezer: FrozenDateTimeFactory
+) -> None:
+    unit = kumo.simulated[OFFICE] = SimulatedUnit(PMFY_P06NBMU_ER5, roomTemp=20, spHeat=21)
+
+    async def minutes_until(mode: str) -> int:
+        """Turn the unit to a mode with the remote; the push never arrives."""
+        unit.command({"power": int(mode != "off"), "operationMode": mode})
+        unit.advance(60)
+        for minute in range(1, 20):
+            await pass_time(hass, freezer, 60)
+            state = hass.states.get(CLIMATE)
+            assert state is not None
+            if state.state == mode:
+                return minute
+        pytest.fail("the change never showed")
+
+    await load_entry()
+    assert await minutes_until("heat") <= 5
+    kumo.live = False
+    assert await minutes_until("off") == 1
+    assert await minutes_until("heat") == 1
+
+
+async def test_checks_stop_when_few_cloud_calls_are_left(
+    hass: HomeAssistant, kumo: FakeKumo, load_entry: LoadEntry, freezer: FrozenDateTimeFactory
+) -> None:
+    await load_entry()
+    kumo.live = False
+    await pass_time(hass, freezer, 60)
+    kumo.headers = {"x-ratelimit-limit": "50", "x-ratelimit-remaining": "5"}
+    await pass_time(hass, freezer, 60)
+    reads = kumo.zone_reads
+    for _ in range(3):
+        await pass_time(hass, freezer, 60)
+    assert kumo.zone_reads == reads
+    await hass.services.async_call(
+        "climate", "set_temperature", {"entity_id": CLIMATE, "temperature": 22}, blocking=True
+    )
+    assert kumo.commands[-1]["commands"]["spHeat"] == 22
+
+
 # --- making a recording -------------------------------------------------------------------
 
 

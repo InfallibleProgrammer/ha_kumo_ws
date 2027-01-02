@@ -99,7 +99,7 @@ The integration also provides **diagnostics** (Settings â†’ Devices & services â
 
 ## How data updates
 
-- **Cloud:** Mitsubishi pushes changes over a WebSocket as they happen, so the climate entity normally updates within seconds. If no push arrives for 15 minutes, the integration fetches the state over REST as a backstop.
+- **Cloud:** Mitsubishi pushes changes over a WebSocket as they happen, so the climate entity normally updates within seconds. If no push arrives for 5 minutes, the integration fetches the state over REST as a backstop. While the WebSocket is disconnected, it does so every minute.
 - **Local** (with local credentials): each unit is polled on your network every 30 seconds by default, and commands go to the adapter directly. If the adapter stops answering, the unit falls back to the cloud and switches back once the adapter recovers.
 - **Commands** are queued per unit. Updates that arrive while a command is in flight are checked against it, so the entity doesn't jump back to an old value.
 

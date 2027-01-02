@@ -365,6 +365,18 @@ async def test_fetch_reads_status_from_cached_site_zones() -> None:
     assert (await rig.transport.async_fetch("S1", frozenset({"profile"}))).values == {}
 
 
+async def test_a_unit_is_live_while_the_socket_is_subscribed() -> None:
+    rig = TransportRig()
+    assert not rig.transport.is_live("S1")
+    await rig.transport.async_acquire("S1", CLOUD_ONLY)
+    assert rig.transport.is_live("S1")
+    assert not rig.transport.is_live("S2")
+    await rig.client.fire("disconnect", "transport close")
+    assert not rig.transport.is_live("S1")
+    await rig.client.fire("connect")
+    assert rig.transport.is_live("S1")
+
+
 async def test_fetch_errors_for_unknown_units() -> None:
     rig = TransportRig()
     with pytest.raises(CloudError, match="no site"):
