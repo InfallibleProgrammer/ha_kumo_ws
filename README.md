@@ -205,6 +205,12 @@ The Compressor sensor needs CN105 code 0x06. The 0x03 runtime counter is still e
 - **Diagnostics.** Download diagnostics from the integration's ⋮ menu; sensitive values are redacted.
 - **Report problems** with the [bug report form](https://github.com/InfallibleProgrammer/ha-kumo-comfort/issues/new?template=bug_report.yml).
 
+## Versions
+
+Versions follow Home Assistant's format: year, month and release. **2027.1.0** is the first release of January 2027, 2027.1.1 the second. The number says when a release came out, not how much changed, so read the release notes for anything you need to do. Betas end in b1, b2 and so on. Versions up to 2.6.0-beta.8 used the older numbering.
+
+The number isn't the Home Assistant version you need. That is 2026.11 or later for now. Once it is a year old, the last 12 months of Home Assistant will be supported.
+
 ## Removal
 
 1. Go to **Settings → Devices & services → Mitsubishi Comfort (cloud + local)**, open the ⋮ menu and choose **Delete**. This removes the devices and entities.
