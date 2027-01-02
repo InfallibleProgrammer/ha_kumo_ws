@@ -87,3 +87,27 @@ jobs:
           name: coverage-xml
           path: coverage.xml
           if-no-files-found: ignore
+
+  test-oldest:
+    name: Tests (oldest Home Assistant)
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.14"
+      - run: uv sync --locked
+      - name: Install the oldest supported Home Assistant (hacs.json)
+        run: |
+          oldest=$(jq -er .homeassistant hacs.json)
+          # Without a version, uv picks the pytest-homeassistant made for that release.
+          uv pip install "homeassistant==$oldest" 'pytest-homeassistant[bluetooth]'
+          version=$(.venv/bin/python -c "from homeassistant.const import __version__; print(__version__)")
+          echo "Home Assistant $version" >> "$GITHUB_STEP_SUMMARY"
+          test "$version" = "$oldest"
+      # .venv/bin directly: `uv run` would sync back to the locked version.
+      - name: Run tests
+        run: .venv/bin/pytest -q
