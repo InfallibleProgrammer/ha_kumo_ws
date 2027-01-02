@@ -52,6 +52,9 @@ class FakeKumo:
         self.gives_refresh_token = True
         self.garbled_refresh = False  # refreshing answers 200 without any tokens
         self.down = False
+        self.live = True  # the push socket is connected
+        self.headers: dict[str, str] = {}  # sent with the zones
+        self.zone_reads = 0
         self.command_status = 200
         self.listener: Callable[[str, dict[str, Any]], None] | None = None
 
@@ -75,11 +78,12 @@ class FakeKumo:
         if path == "/v3/sites/":
             return httpx.Response(200, json=[{"id": SITE, "name": "Home"}])
         if path == f"/v3/sites/{SITE}/zones":
+            self.zone_reads += 1
             zones = [
                 {"name": name, "adapter": {"deviceSerial": serial, **self._status(serial)}}
                 for serial, name in self.units.items()
             ]
-            return httpx.Response(200, json=zones)
+            return httpx.Response(200, json=zones, headers=self.headers)
         if path == "/v3/devices/send-command":
             body = json.loads(request.content)
             self.commands.append(body)

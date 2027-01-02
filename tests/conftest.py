@@ -3,7 +3,7 @@
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from datetime import timedelta
 from typing import Any
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, PropertyMock, patch
 
 # Home Assistant makes `httpx` an alias of `httpx2` when it is imported, and refuses
 # if httpx was imported first. Load it before any test module, as at runtime.
@@ -35,7 +35,7 @@ DAY = 86401
 
 @pytest.fixture
 def kumo(enable_custom_integrations: None) -> Iterator[FakeKumo]:
-    """The integration, talking to a fake Kumo Cloud; the push socket never connects."""
+    """The integration, talking to a fake Kumo Cloud; no real push socket is opened."""
     fake = FakeKumo()
     client = httpx.AsyncClient(transport=httpx.MockTransport(fake.handle))
     socket = f"{PACKAGE}.pykumo2.cloud.socket.CloudSocketSession"
@@ -43,12 +43,14 @@ def kumo(enable_custom_integrations: None) -> Iterator[FakeKumo]:
     def set_listener(_session: Any, listener: Any) -> None:
         fake.listener = listener
 
+    subscribed = PropertyMock(side_effect=lambda: frozenset(fake.units if fake.live else ()))
     with (
         patch(f"{PACKAGE}.hub.cloud_http_client", return_value=client),
         patch(f"{PACKAGE}.config_flow.cloud_http_client", return_value=client),
         patch(f"{socket}.acquire", AsyncMock()),
         patch(f"{socket}.release", AsyncMock()),
         patch(f"{socket}.set_listener", set_listener),
+        patch(f"{socket}.subscribed", subscribed),
     ):
         yield fake
 

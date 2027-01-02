@@ -79,6 +79,7 @@ class FakeCloud:
         self.acquire_error: Exception | None = None
         self.release_error: Exception | None = None
         self.supported = True
+        self.live = True
         self.fetches = 0
         self.executed: list[Command] = []
         self.acquired: list[tuple[str, LeaseReason, bool]] = []
@@ -87,6 +88,9 @@ class FakeCloud:
 
     def supports(self, command: Command) -> bool:
         return self.supported
+
+    def is_live(self, serial: str) -> bool:
+        return self.live
 
     async def async_fetch(self, serial: str, nodes: frozenset[Node]) -> StatePatch:
         self.fetches += 1

@@ -51,6 +51,10 @@ class CloudTransport:
     def supports(self, command: Command) -> bool:
         return self._codec.supports(command)
 
+    def is_live(self, serial: str) -> bool:
+        """Whether the socket is connected and subscribed to the unit."""
+        return serial in self._socket.subscribed
+
     def set_listener(self, cb: Callable[[str, StatePatch], None]) -> None:
         self._listener = cb
 

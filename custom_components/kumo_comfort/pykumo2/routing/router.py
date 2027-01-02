@@ -28,7 +28,9 @@ from .session_manager import CloudLeaseManager
 
 _LOGGER = logging.getLogger(__name__)
 
-BACKSTOP_INTERVAL = 900.0
+BACKSTOP_INTERVAL = 300.0
+# Without live updates, fetch on every 60 s poll. Polls can run up to a second early.
+BACKSTOP_OFFLINE_S = 55.0
 PROFILE_RETRY_S = 60.0
 PROFILE_RETRY_MAX_S = 3600.0
 AUTH_REFRESH_REASON = "auth_stale"
@@ -93,8 +95,10 @@ class DeviceLink:
 
     @property
     def cloud_backstop_due(self) -> bool:
-        """True when no push or cloud fetch arrived for backstop_interval."""
-        return self._clock.monotonic() - self._cloud_ref >= self._backstop
+        """True when no push or cloud fetch arrived for a while; sooner without live updates."""
+        live = self._cloud is not None and self._cloud.is_live(self.serial)
+        interval = self._backstop if live else min(self._backstop, BACKSTOP_OFFLINE_S)
+        return self._clock.monotonic() - self._cloud_ref >= interval
 
     @property
     def _auto(self) -> bool:

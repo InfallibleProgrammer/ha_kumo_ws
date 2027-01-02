@@ -141,6 +141,10 @@ async def test_more_units_hardly_need_more_cloud_calls(
     await _run(hass, freezer, kumo, units, 1800)
     assert ledger.total == calls  # pushes are enough
 
-    for _ in range(60):  # no pushes: one read covers all units of a site
-        await pass_time(hass, freezer, 60)
-    assert 0 < ledger.total - calls <= 8
+    # No pushes for an hour: one read covers all units of a site. Tokens are renewed as well.
+    for live, reads in ((True, 12), (False, 60)):
+        kumo.live = live
+        calls = ledger.total
+        for _ in range(60):
+            await pass_time(hass, freezer, 60)
+        assert reads - 1 <= ledger.total - calls <= reads + 4
