@@ -276,6 +276,8 @@ uv run python scripts/log_to_recording.py home-assistant.log out/
 
 It puts each unit in a folder named after its model number and leaves out serial numbers, IDs and dates. Still read the files before sharing them.
 
+Pull requests are also tested on the oldest supported Home Assistant version, which is set in `hacs.json`.
+
 Pull requests use the [template](.github/pull_request_template.md), a type prefix in the title (`feat:`, `fix:`, `docs:`, `ci:`, `chore:`, `refactor:`) and squash merges.
 
 ## Credits
